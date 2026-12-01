@@ -1,0 +1,52 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Back stylized card (violet-pink tilt) -->
+    <path
+        android:pathData="M28,36 L74,28 C77.5,27.4 80.6,29.8 81.2,33.3 L85,55.5 C85.6,59 83.2,62.1 79.7,62.7 L33.7,70.7 C30.2,71.3 27.1,68.9 26.5,65.4 L22.7,43.2 C22.1,39.7 24.5,36.6 28,36 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="84"
+                android:endY="62"
+                android:startX="24"
+                android:startY="36"
+                android:type="linear">
+                <item android:color="#997C3AED" android:offset="0" />
+                <item android:color="#99FF3B7F" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Front stylized glass card (cyan-mint) -->
+    <path
+        android:pathData="M26,41 L76,41 C79.3,41 82,43.7 82,47 L82,71 C82,74.3 79.3,77 76,77 L26,77 C22.7,77 20,74.3 20,71 L20,47 C20,43.7 22.7,41 26,41 Z"
+        android:strokeWidth="2.2"
+        android:strokeColor="#FF00E5FF">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="82"
+                android:endY="77"
+                android:startX="20"
+                android:startY="41"
+                android:type="linear">
+                <item android:color="#E60D1A33" android:offset="0" />
+                <item android:color="#E60A2540" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Card chip -->
+    <path
+        android:fillColor="#FF00FFA3"
+        android:pathData="M28,51 L36,51 C37.1,51 38,51.9 38,53 L38,58 C38,59.1 37.1,60 36,60 L28,60 C26.9,60 26,59.1 26,58 L26,53 C26,51.9 26.9,51 28,51 Z" />
+
+    <!-- Rupee ₹ symbol on card -->
+    <path
+        android:fillColor="#FF00FFA3"
+        android:pathData="M56,49 H72 V52.5 H66.2 C66.9,53.6 67.3,54.8 67.4,56 H72 V59.2 H67.2 C66.5,62.3 63.8,64.4 60.2,64.8 L69.5,72 H64.2 L56,65.2 V62 H59.5 C61.9,62 63.5,60.9 63.9,59.2 H56 V56 H63.8 C63.3,54.1 61.7,52.8 59.3,52.5 H56 V49 Z" />
+
+</vector>

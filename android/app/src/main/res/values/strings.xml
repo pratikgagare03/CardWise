@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">CardWise</string>
+    <string name="widget_name">CardWise Summary</string>
+    <string name="widget_description">Cycle cashback, cap progress, Compare and refresh shortcuts, with Kotak at the end when tracked.</string>
+</resources>

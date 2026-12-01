@@ -1,0 +1,815 @@
+<title>Card Cashback Tracker</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: a ledger-style tool. Header and paste box first, three card panels as the summary, then comparison, yearly goals and the transaction list. */
+:root{
+  --bg:#f2f6f7; --surface:#ffffff; --surface2:#e8eff1; --ink:#13232b; --muted:#53666f; --line:#d3dee2;
+  --accent:#0a6c85; --accent-soft:#d5ebf1; --on-accent:#ffffff;
+  --good:#1b7f4b; --good-soft:#dcf1e5; --warn:#9a5600; --warn-soft:#fbe8cd; --bad:#b0243a; --bad-soft:#f8dce0;
+  --font-body:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  --font-head:'Space Grotesk','Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0d171b; --surface:#15232a; --surface2:#1c2e37; --ink:#e5eef1; --muted:#9bb0b9; --line:#2a3d47;
+    --accent:#55b8d2; --accent-soft:#17414e; --on-accent:#05222b;
+    --good:#5acb8c; --good-soft:#143827; --warn:#f0b259; --warn-soft:#3a2a10; --bad:#f28e9c; --bad-soft:#3d1a21;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0d171b; --surface:#15232a; --surface2:#1c2e37; --ink:#e5eef1; --muted:#9bb0b9; --line:#2a3d47;
+  --accent:#55b8d2; --accent-soft:#17414e; --on-accent:#05222b;
+  --good:#5acb8c; --good-soft:#143827; --warn:#f0b259; --warn-soft:#3a2a10; --bad:#f28e9c; --bad-soft:#3d1a21;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{
+  background:var(--bg); color:var(--ink); font:15px/1.5 var(--font-body);
+  padding-block:20px 56px;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));
+  padding-right:max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap{max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+h1,h2,h3{font-family:var(--font-head);font-weight:600;margin:0;text-wrap:balance;letter-spacing:-0.01em}
+h1{font-size:26px}
+h2{font-size:18px}
+h3{font-size:16px}
+p{margin:0}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.num{font-variant-numeric:tabular-nums}
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 20px}
+.top .sub{color:var(--muted);font-size:14px;margin-top:4px}
+.asof{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+label.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+input,select,textarea,button{font:inherit;color:inherit}
+input[type=date],input[type=number],select,textarea{
+  background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0;color:var(--ink);
+  text-transform:none;letter-spacing:0;font-size:14px;
+}
+textarea{width:100%;min-height:104px;resize:vertical;font-size:14px;line-height:1.45}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn{
+  background:var(--accent);color:var(--on-accent);border:0;border-radius:8px;padding:9px 16px;font-weight:600;cursor:pointer;
+}
+.btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--line);font-weight:500}
+.btn.small{padding:5px 10px;font-size:13px}
+.btn.danger{background:var(--bad);color:var(--surface)}
+.btn:disabled{opacity:.5;cursor:default}
+.status{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--surface2);color:var(--muted);white-space:nowrap}
+.status.ok{background:var(--good-soft);color:var(--good)}
+.status.warn{background:var(--warn-soft);color:var(--warn)}
+
+.paste{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.paste .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.msgs{display:flex;flex-direction:column;gap:6px;font-size:14px}
+.msgs .ok{color:var(--good)}
+.msgs .bad{color:var(--bad)}
+
+.attn{background:var(--warn-soft);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.attn h2{font-size:16px}
+.attn-row{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(2,minmax(0,1fr)) auto;gap:8px 12px;align-items:center;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--warn) 25%,transparent)}
+.attn-row .who{min-width:0;overflow-wrap:anywhere}
+.attn-row .who b{display:block}
+.attn select{width:100%}
+
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;align-items:start}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.card header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.cyc{font-size:12px;color:var(--muted)}
+.hero{display:flex;flex-direction:column}
+.hero .big{font-family:var(--font-head);font-size:30px;font-weight:600;line-height:1.1}
+.hero .cap{font-size:13px;color:var(--muted)}
+.meter{display:flex;flex-direction:column;gap:6px}
+.mhead{display:flex;justify-content:space-between;gap:10px;font-size:13px;flex-wrap:wrap}
+.mhead b{font-weight:600}
+.track{height:8px;border-radius:99px;background:var(--surface2);overflow:hidden}
+.track i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.meter.warn .track i{background:var(--warn)}
+.meter.bad .track i{background:var(--bad)}
+.meter.good .track i{background:var(--good)}
+.mfoot{font-size:13px;color:var(--muted)}
+.mfoot b{color:var(--ink);font-weight:600}
+.callout{background:var(--warn-soft);border-radius:8px;padding:10px 12px;font-size:13.5px}
+.callout.info{background:var(--accent-soft)}
+dl.facts{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0;font-size:13px;border-top:1px solid var(--line);padding-top:10px}
+dl.facts dt{color:var(--muted)}
+dl.facts dd{margin:0;text-align:right}
+
+.cmp-form{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.cmp-form select{max-width:100%}
+.ranks{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface)}
+.ranks li{display:grid;grid-template-columns:minmax(0,170px) 110px minmax(0,1fr);gap:4px 14px;align-items:baseline;padding:12px 14px;border-top:1px solid var(--line)}
+.ranks li:first-child{border-top:0}
+.ranks li.best{background:var(--good-soft)}
+.ranks .who{font-weight:600}
+.ranks .tag{display:inline-block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--good);margin-left:6px}
+.ranks .val{font-family:var(--font-head);font-weight:600;font-size:18px}
+.ranks .why{color:var(--muted);font-size:13.5px}
+
+.goals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}
+.goal{display:flex;flex-direction:column;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.goal .inputs{display:flex;flex-wrap:wrap;gap:10px}
+
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:780px;font-size:14px}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);text-align:left;font-weight:600;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:middle}
+tbody tr:first-child td{border-top:0}
+td.r,th.r{text-align:right}
+td select{max-width:190px}
+tr.old td{color:var(--muted)}
+.chip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--surface2);white-space:nowrap}
+.empty{padding:28px 16px;text-align:center;color:var(--muted)}
+details{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+summary{cursor:pointer;font-family:var(--font-head);font-weight:600}
+details ul{margin:12px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.sec-head{display:flex;flex-direction:column;gap:2px;margin-bottom:12px}
+.sec-head p{color:var(--muted);font-size:14px}
+@media (max-width:640px){
+  .attn-row{grid-template-columns:1fr 1fr}
+  .attn-row .who{grid-column:1 / -1}
+  .ranks li{grid-template-columns:1fr auto}
+  .ranks .why{grid-column:1 / -1}
+}
+@media (prefers-reduced-motion: no-preference){
+  .track i{transition:width .3s ease}
+}
+</style>
+
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>Card cashback tracker</h1>
+      <p class="sub">Airtel Axis, HSBC Live+ and Axis Supermoney, by statement cycle.</p>
+    </div>
+    <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+      <span id="status" class="status" role="status">Loading</span>
+      <label class="field" for="asOf">Showing cycle on<input type="date" id="asOf"></label>
+    </div>
+  </div>
+
+  <section class="paste" aria-labelledby="pasteH">
+    <div class="sec-head" style="margin:0">
+      <h2 id="pasteH">Add spends from bank SMS</h2>
+      <p>Paste one or several card SMS. Card, amount, merchant and date are read for you.</p>
+    </div>
+    <textarea id="sms" aria-label="Bank SMS text" placeholder="Paste SMS here"></textarea>
+    <div class="row">
+      <button class="btn" id="addBtn" type="button">Add to tracker</button>
+      <button class="btn ghost" id="sampleBtn" type="button">Fill in the 3 sample SMS</button>
+    </div>
+    <div id="smsMsg" class="msgs" role="status"></div>
+  </section>
+
+  <section id="attn" hidden></section>
+
+  <section aria-labelledby="cardsH">
+    <div class="sec-head"><h2 id="cardsH">This statement cycle</h2><p id="cardsSub"></p></div>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <section aria-labelledby="cmpH">
+    <div class="sec-head"><h2 id="cmpH">Which card for this payment</h2><p>Uses what is left in each cap right now. The amount below is an example.</p></div>
+    <div class="cmp-form">
+      <label class="field" for="cmpAmt">Amount in ₹<input type="number" id="cmpAmt" inputmode="decimal" min="0" step="any" value="1000" style="width:130px"></label>
+      <label class="field" for="cmpType">Payment type<select id="cmpType"></select></label>
+    </div>
+    <ul class="ranks" id="cmpOut"></ul>
+  </section>
+
+  <section aria-labelledby="goalH">
+    <div class="sec-head"><h2 id="goalH">Yearly fee waiver</h2><p>Counted from each card's anniversary. Add spend made before you started tracking.</p></div>
+    <div class="goals" id="goals"></div>
+  </section>
+
+  <section aria-labelledby="txH">
+    <div class="sec-head"><h2 id="txH">Spends</h2><p id="txSub"></p></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Date</th><th>Card</th><th>Merchant</th><th class="r">Amount</th><th>Category</th><th>Paid in</th><th>Counts as</th><th></th></tr></thead>
+      <tbody id="txBody"></tbody>
+    </table></div>
+  </section>
+
+  <details>
+    <summary>Rules and assumptions</summary>
+    <ul>
+      <li>Axis rules come from Axis Bank's terms for the Airtel Axis card (effective 12 April 2026) and the Supermoney card. HSBC rules come from a third-party report of the 26 July 2026 upgrade. Terms can change, so check them on a new statement.</li>
+      <li>Cashback shown is an estimate and is not rounded. Axis rounds down per transaction, so actual credit can be a little lower.</li>
+      <li>Airtel Axis: 25% on Airtel bills and 10% on other utility bills apply only when paid in the Airtel Thanks App. The 25% is capped at 2 times, and the 10% at 1 time, the 1% base cashback of the same cycle.</li>
+      <li>Supermoney: 3% applies to payments in the super.money app of ₹100 or more, capped at your 1% cashback on other spend or ₹100, whichever is higher. Every Supermoney spend is assumed to be a super.money app payment until you change it.</li>
+      <li>HSBC Live+: 10% on dining, grocery, shopping and utility (shopping and utility from 26 July 2026), up to ₹1,200 per statement. Spend above the cap is assumed to earn the 1.5% base. Fuel cashback is not tracked.</li>
+      <li>Zomato and Blinkit value back on the Airtel Axis card is not tracked.</li>
+      <li><label><input type="checkbox" id="airtelBase"> Airtel bill payments also earn the 1% base cashback (the terms do not say, so this is off)</label></li>
+    </ul>
+  </details>
+</div>
+
+<script>
+// ENGINE START
+const CARDS = [
+  { id: 'airtel', name: 'Airtel Axis', short: 'Airtel Axis', last4: '1738', stmtDay: 11, fee: 589, waiver: 200000 },
+  { id: 'hsbc', name: 'HSBC Live+', short: 'HSBC Live+', last4: '6291', stmtDay: 9, fee: 1180, waiver: 200000 },
+  { id: 'super', name: 'Axis Supermoney', short: 'Supermoney', last4: '9180', stmtDay: 15, fee: 0, waiver: null },
+];
+const CAT_LABELS = {
+  dining: 'Dining and food delivery',
+  grocery: 'Grocery',
+  shopping: 'Shopping',
+  utility: 'Utility bill',
+  airtel: 'Airtel bill',
+  fuel: 'Fuel',
+  other: 'Other spend',
+  noreward: 'No-reward spend (rent, insurance, education, wallet load, EMI)',
+  unsorted: 'Not sorted yet',
+};
+const CHANNEL_LABELS = { normal: 'Normal payment', thanks: 'Airtel Thanks App', superapp: 'super.money app' };
+const DEFAULT_CFG = {
+  hsbcNewFrom: '2026-07-26',
+  airtelBillEarnsBase: false,
+  anniversary: { airtel: '', hsbc: '' },
+  yearOffset: { airtel: 0, hsbc: 0 },
+};
+
+function pad(n) { return String(n).padStart(2, '0'); }
+function iso(y, m, d) { return y + '-' + pad(m) + '-' + pad(d); }
+function parseISO(s) { const a = s.split('-').map(Number); return { y: a[0], m: a[1], d: a[2] }; }
+function addDays(s, n) {
+  const p = parseISO(s);
+  const t = new Date(Date.UTC(p.y, p.m - 1, p.d + n));
+  return iso(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+}
+function diffDays(a, b) {
+  const A = parseISO(a), B = parseISO(b);
+  return Math.round((Date.UTC(B.y, B.m - 1, B.d) - Date.UTC(A.y, A.m - 1, A.d)) / 864e5);
+}
+function cardById(id) { return CARDS.find(c => c.id === id); }
+
+// A statement cycle runs from the day after one statement date to the next statement date.
+function cycleOf(dateISO, stmtDay) {
+  const p = parseISO(dateISO);
+  let ey = p.y, em = p.m;
+  if (p.d > stmtDay) { em += 1; if (em > 12) { em = 1; ey += 1; } }
+  const end = iso(ey, em, stmtDay);
+  let sy = ey, sm = em - 1;
+  if (sm < 1) { sm = 12; sy -= 1; }
+  return { start: addDays(iso(sy, sm, stmtDay), 1), end };
+}
+
+// ---------- SMS parsing ----------
+function normYear(y) { y = Number(y); return y < 100 ? 2000 + y : y; }
+function toIso(dd, mm, yy) { return iso(normYear(yy), Number(mm), Number(dd)); }
+function money(s) { return Number(String(s).replace(/,/g, '')); }
+function cleanMerchant(s) {
+  return String(s).replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+}
+function splitSms(text) {
+  const re = /HSBC\s+Credit\s+Card|Spent\s+INR/gi;
+  const idx = [];
+  let m;
+  while ((m = re.exec(text))) idx.push(m.index);
+  return idx.map((s, i) => text.slice(s, i + 1 < idx.length ? idx[i + 1] : text.length));
+}
+function buildTx(last4, merchant, amount, date, time) {
+  const card = CARDS.find(c => c.last4 === last4);
+  if (!card) return { ok: false, error: 'No card set up for the digits ending ' + last4 + '.' };
+  if (!(amount > 0)) return { ok: false, error: 'Could not read the amount.' };
+  return { ok: true, tx: { card: card.id, amount, date, time: time || '', merchant: cleanMerchant(merchant) } };
+}
+function parseOne(seg) {
+  const s = seg.replace(/\r/g, '');
+  let m;
+  if (/^\s*HSBC/i.test(s)) {
+    m = s.match(/HSBC\s+Credit\s+Card\s+(?:xx|XX|\*+)?(\d{4})\s+used\s+at\s+(.+?)\s+for\s+INR\s*([\d,]+(?:\.\d+)?)\s+on\s+(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})/is);
+    if (!m) return { ok: false, error: 'This HSBC message is in a format I do not recognise yet.' };
+    return buildTx(m[1], m[2], money(m[3]), toIso(m[4], m[5], m[6]), '');
+  }
+  const am = s.match(/Spent\s+INR\s*([\d,]+(?:\.\d+)?)/i);
+  const cm = s.match(/(?:XX|xx|\*+)(\d{4})/);
+  const dm = s.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})\s+(\d{1,2}:\d{2}:\d{2})\s*IST/i);
+  if (!am || !cm || !dm) return { ok: false, error: 'This Axis message is in a format I do not recognise yet.' };
+  let rest = s.slice(dm.index + dm[0].length).split(/Avl\b|Not\s+you/i)[0];
+  rest = rest.replace(/^\s*(?:at\s+)?/i, '');
+  return buildTx(cm[1], rest, money(am[1]), toIso(dm[1], dm[2], dm[3]), dm[4]);
+}
+function parseSmsText(text) {
+  const segs = splitSms(text);
+  if (!segs.length) return [{ ok: false, error: 'I could not find a card spend message in that text.' }];
+  return segs.map(parseOne);
+}
+
+// ---------- categories ----------
+const KEYS = [
+  ['noreward', ['INSURANCE', 'LIC ', 'SCHOOL', 'COLLEGE', 'TUITION', 'FASTAG', 'NHAI', 'RENT']],
+  ['airtel', ['AIRTEL']],
+  ['utility', ['UTILIT', 'ELECTRIC', 'MSEDCL', 'MAHADISCOM', 'BESCOM', 'TORRENT', 'GAS ', 'WATER', 'BROADBAND', 'BBPS']],
+  ['dining', ['ZOMATO', 'SWIGGY', 'RESTAURANT', 'CAFE', 'STARBUCKS', 'MCDONALD', 'DOMINO', 'PIZZA', 'KFC', 'BURGER', 'BAKERY', 'DINE']],
+  ['grocery', ['BLINKIT', 'ZEPTO', 'BIGBASKET', 'BB DAILY', 'INSTAMART', 'DMART', 'AVENUE SUPERMARTS', 'GROCER', 'SUPERMARKET', 'JIOMART', 'FRESH']],
+  ['fuel', ['PETROL', 'FUEL', 'HPCL', 'BPCL', 'IOCL', 'INDIAN OIL', 'SHELL', 'NAYARA']],
+  ['shopping', ['AMAZON', 'FLIPKART', 'MYNTRA', 'AJIO', 'NYKAA', 'MEESHO', 'TATA CLIQ', 'RELIANCE']],
+];
+function merchantKey(m) { return String(m).toUpperCase().replace(/[.\/$#\[\]]/g, '_').replace(/\s+/g, ' ').trim(); }
+function guessCategory(merchant, memory) {
+  const key = merchantKey(merchant);
+  if (memory && memory[key]) return { category: memory[key], guessed: false };
+  const padded = key + ' ';
+  for (const [cat, words] of KEYS) for (const w of words) if (padded.includes(w)) return { category: cat, guessed: true };
+  return { category: 'unsorted', guessed: true };
+}
+function defaultChannel(cardId, category) {
+  if (cardId === 'airtel' && category === 'airtel') return 'thanks';
+  if (cardId === 'super') return 'superapp';
+  return 'normal';
+}
+
+// ---------- rules ----------
+function treat(tx, cfg) {
+  const c = tx.category, a = tx.amount;
+  if (tx.card === 'hsbc') {
+    if (c === 'noreward' || c === 'fuel') return 'none';
+    const widened = tx.date >= cfg.hsbcNewFrom;
+    if (c === 'dining' || c === 'grocery' || ((c === 'shopping' || c === 'utility') && widened)) return 'accel';
+    return 'base';
+  }
+  if (tx.card === 'airtel') {
+    if (c === 'noreward' || c === 'fuel') return 'none';
+    if (c === 'airtel' && tx.channel === 'thanks') return 'a25';
+    if (c === 'utility' && tx.channel === 'thanks') return 'u10';
+    if (c === 'airtel' || c === 'utility') return 'none';
+    return 'base';
+  }
+  if (tx.card === 'super') {
+    if (a < 100) return 'none';
+    if (c === 'noreward' || c === 'fuel' || c === 'utility' || c === 'airtel') return 'none';
+    if (tx.channel === 'superapp') return 's3';
+    return 'base';
+  }
+  return 'none';
+}
+function sumBy(list, pred) { return list.reduce((t, x) => t + (pred(x) ? x.amount : 0), 0); }
+function inCycle(tx, cyc) { return tx.date >= cyc.start && tx.date <= cyc.end; }
+
+function summarize(cardId, txs, asOf, cfg) {
+  const card = cardById(cardId);
+  const cyc = cycleOf(asOf, card.stmtDay);
+  const list = txs.filter(t => t.card === cardId && inCycle(t, cyc)).map(t => ({ ...t, kind: treat(t, cfg) }));
+  const total = list.reduce((t, x) => t + x.amount, 0);
+  const out = { card: cardId, cycle: cyc, daysLeft: diffDays(asOf, cyc.end), count: list.length, spend: total, none: sumBy(list, t => t.kind === 'none') };
+  if (cardId === 'hsbc') {
+    const accel = sumBy(list, t => t.kind === 'accel');
+    const base = sumBy(list, t => t.kind === 'base');
+    const cap = 1200;
+    const raw = 0.10 * accel;
+    const earned = Math.min(cap, raw);
+    const overflow = Math.max(0, accel - cap / 0.10);
+    const baseCb = 0.015 * (base + overflow);
+    Object.assign(out, { accel, base, cap, earned, room: cap - earned, spendLeft: (cap - earned) / 0.10, baseCb, cashback: earned + baseCb });
+  } else if (cardId === 'airtel') {
+    const base = sumBy(list, t => t.kind === 'base');
+    const a = sumBy(list, t => t.kind === 'a25');
+    const u = sumBy(list, t => t.kind === 'u10');
+    const baseEff = base + (cfg.airtelBillEarnsBase ? a + u : 0);
+    const B = 0.01 * baseEff;
+    const cap25 = 2 * B, raw25 = 0.25 * a, earned25 = Math.min(raw25, cap25);
+    const cap10 = B, raw10 = 0.10 * u, earned10 = Math.min(raw10, cap10);
+    const need = Math.max(0, Math.max(12.5 * a, 10 * u) - baseEff);
+    Object.assign(out, {
+      base, a, u, baseEff, B, cap25, raw25, earned25, cap10, raw10, earned10,
+      room25: Math.max(0, cap25 - raw25), spendLeft25: Math.max(0, cap25 - raw25) / 0.25,
+      room10: Math.max(0, cap10 - raw10), spendLeft10: Math.max(0, cap10 - raw10) / 0.10,
+      lost: (raw25 - earned25) + (raw10 - earned10), needBase: need,
+      cashback: B + earned25 + earned10,
+    });
+  } else if (cardId === 'super') {
+    const s3 = sumBy(list, t => t.kind === 's3');
+    const base = sumBy(list, t => t.kind === 'base');
+    const other1 = 0.01 * base;
+    const cap3 = Math.max(100, other1);
+    const raw3 = 0.03 * s3;
+    const earned3 = Math.min(raw3, cap3);
+    Object.assign(out, {
+      s3, base, other1, cap3, raw3, earned3, room3: cap3 - earned3, spendLeft3: (cap3 - earned3) / 0.03,
+      surplus: raw3 - earned3, cashback: other1 + earned3,
+    });
+  }
+  return out;
+}
+
+function yearProgress(cardId, txs, asOf, cfg) {
+  const card = cardById(cardId);
+  const ann = cfg.anniversary && cfg.anniversary[cardId];
+  if (!card.waiver || !ann) return null;
+  const p = parseISO(ann), a = parseISO(asOf);
+  let sy = a.y;
+  if (iso(sy, p.m, p.d) > asOf) sy -= 1;
+  const start = iso(sy, p.m, p.d), end = addDays(iso(sy + 1, p.m, p.d), -1);
+  const tracked = txs.filter(t => t.card === cardId && t.date >= start && t.date <= end).reduce((s, t) => s + t.amount, 0);
+  const offset = Number((cfg.yearOffset && cfg.yearOffset[cardId]) || 0);
+  const spent = tracked + offset;
+  const daysLeft = diffDays(asOf, end) + 1;
+  const toGo = Math.max(0, card.waiver - spent);
+  return { start, end, spent, target: card.waiver, toGo, daysLeft, perMonth: toGo > 0 ? toGo / Math.max(daysLeft / 30.4, 0.1) : 0, fee: card.fee };
+}
+
+// ---------- which card ----------
+const PAY_TYPES = [
+  { id: 'dining', label: 'Dining or food delivery' },
+  { id: 'grocery', label: 'Grocery' },
+  { id: 'shopping', label: 'Shopping' },
+  { id: 'utility', label: 'Utility bill (not in Airtel Thanks App)' },
+  { id: 'utility_thanks', label: 'Other utility bill in Airtel Thanks App' },
+  { id: 'airtel_thanks', label: 'Airtel bill in Airtel Thanks App' },
+  { id: 'upi', label: 'UPI or QR payment in super.money app' },
+  { id: 'other', label: 'Anything else' },
+];
+function compare(type, amount, txs, asOf, cfg) {
+  const H = summarize('hsbc', txs, asOf, cfg), A = summarize('airtel', txs, asOf, cfg), S = summarize('super', txs, asOf, cfg);
+  const res = [];
+  // HSBC
+  {
+    let r = { card: 'hsbc', value: 0, note: '' };
+    if (type === 'upi') r.note = 'Cannot pay by UPI.';
+    else {
+      const widened = asOf >= cfg.hsbcNewFrom;
+      const isAccel = type === 'dining' || type === 'grocery' || ((type === 'shopping' || type === 'utility') && widened);
+      if (isAccel) {
+        const inCap = Math.min(0.10 * amount, H.room);
+        const spendInCap = inCap / 0.10;
+        r.value = inCap + 0.015 * (amount - spendInCap);
+        r.note = H.room <= 0 ? 'Cap used up, base 1.5% only.' : '10% while ₹' + Math.round(H.room).toLocaleString('en-IN') + ' of cap room lasts.';
+      } else { r.value = 0.015 * amount; r.note = 'Base 1.5%.'; }
+    }
+    res.push(r);
+  }
+  // Airtel
+  {
+    let r = { card: 'airtel', value: 0, note: '' };
+    if (type === 'upi') r.note = 'UPI cashback on this card is unconfirmed.';
+    else if (type === 'airtel_thanks') {
+      r.value = Math.min(0.25 * amount, A.room25);
+      const need = Math.max(0, 12.5 * (A.a + amount) - A.baseEff);
+      r.need = need;
+      r.note = need > 0
+        ? 'Earns ₹' + r.value.toFixed(2) + ' now. The full 25% needs ₹' + Math.ceil(need).toLocaleString('en-IN') + ' more base spend on this card.'
+        : '25% fully covered by your base spend.';
+    } else if (type === 'utility_thanks') {
+      r.value = Math.min(0.10 * amount, A.room10);
+      const need = Math.max(0, 10 * (A.u + amount) - A.baseEff);
+      r.need = need;
+      r.note = need > 0
+        ? 'Earns ₹' + r.value.toFixed(2) + ' now. The full 10% needs ₹' + Math.ceil(need).toLocaleString('en-IN') + ' more base spend on this card.'
+        : '10% fully covered by your base spend.';
+    } else if (type === 'utility') { r.note = 'No cashback outside Airtel Thanks App.'; }
+    else {
+      const d = 0.01 * amount;
+      const un25 = Math.min(2 * d, Math.max(0, A.raw25 - A.earned25));
+      const un10 = Math.min(d, Math.max(0, A.raw10 - A.earned10));
+      r.value = d + un25 + un10;
+      r.note = '1% base' + (un25 + un10 > 0 ? ' plus ₹' + (un25 + un10).toFixed(2) + ' unlocked on your Airtel bills.' : '.');
+    }
+    res.push(r);
+  }
+  // Supermoney
+  {
+    let r = { card: 'super', value: 0, note: '' };
+    if (amount < 100) r.note = 'Payments under ₹100 earn nothing.';
+    else if (type === 'utility' || type === 'utility_thanks' || type === 'airtel_thanks') r.note = 'Utility and telecom are excluded.';
+    else if (type === 'upi') {
+      r.value = Math.min(0.03 * amount, S.room3);
+      r.note = S.room3 <= 0 ? 'Cap is full this cycle.' : '3%, limited by ₹' + S.room3.toFixed(2) + ' cap room.';
+    } else {
+      const d = 0.01 * amount;
+      const newCap = Math.max(100, S.other1 + d);
+      const unlock = Math.min(newCap - S.cap3, S.surplus);
+      r.value = d + Math.max(0, unlock);
+      r.note = '1% base' + (unlock > 0 ? ' plus ₹' + unlock.toFixed(2) + ' of capped cashback released.' : '.');
+    }
+    res.push(r);
+  }
+  return res.sort((x, y) => y.value - x.value);
+}
+// ENGINE END
+
+
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function fd(s) { var p = parseISO(s); return p.d + ' ' + MON[p.m - 1] + ' ' + String(p.y).slice(2); }
+  function inr(n, d) {
+    d = d === undefined ? 2 : d;
+    return '₹' + Number(n).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  function inr0(n) { return inr(n, 0); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function mergeCfg(d) {
+    var c = clone(DEFAULT_CFG);
+    if (d) Object.keys(c).forEach(function (k) {
+      if (d[k] === undefined) return;
+      c[k] = (typeof c[k] === 'object') ? Object.assign({}, c[k], d[k]) : d[k];
+    });
+    return c;
+  }
+
+  var now = new Date();
+  var asOf = iso(now.getFullYear(), now.getMonth() + 1, now.getDate());
+  var txs = [], cfg = clone(DEFAULT_CFG), memory = {};
+  var db = null, loaded = false, mode = 'loading';
+
+  var SAMPLE = 'HSBC Credit Card xx6291 used at AMAZON UTILITIES for INR 859.00 on 30/11/26. Avl limit INR 146313.11; due INR 59686.89.\n\n' +
+    'Spent INR 488.82\nusing Axis Bank Credit Card no. XX1738 on 22-11-26 22:58:41 IST at\nAIRTELPAYME.\nAvl limit: INR 79050.56. Not you? SMS BLOCK 1738 to +919951860002.\n\n' +
+    'Spent INR 120\nAxis Bank Card no. XX9180\n16-06-26 09:18:32 IST\nSAMPLE PAYEE\nAvl Limit: INR 84741.66\nNot you? SMS BLOCK 9180 to 919951860002';
+
+  // ---------- status ----------
+  function setStatus(m) {
+    mode = m;
+    var el = $('status');
+    var map = {
+      loading: ['Loading saved spends', ''],
+      saved: ['Saved to this page', 'ok'],
+      local: ['Not saving: open while signed in', 'warn'],
+      slow: ['Saved data not reachable yet', 'warn'],
+      error: ['Saving is unavailable', 'warn']
+    };
+    el.textContent = map[m][0];
+    el.className = 'status ' + map[m][1];
+  }
+
+  // ---------- storage ----------
+  var cfgTimer = null, cfgBusy = false, cfgDirty = false;
+  function saveConfig() {
+    if (!db) return;
+    cfgDirty = true;
+    clearTimeout(cfgTimer);
+    cfgTimer = setTimeout(flushConfig, 500);
+  }
+  async function flushConfig() {
+    if (cfgBusy || !cfgDirty) return;
+    cfgBusy = true; cfgDirty = false;
+    try { await db.doc('config/main').set({ cfg: cfg, memory: memory }); }
+    catch (e) { setStatus('error'); }
+    cfgBusy = false;
+    if (cfgDirty) flushConfig();
+  }
+  async function addTx(doc) {
+    if (db) { await db.collection('txns').add(doc); return; }
+    doc.id = 'l' + Date.now() + Math.random().toString(36).slice(2, 6);
+    txs.push(doc); renderAll();
+  }
+  async function patchTx(id, patch) {
+    if (db) {
+      try { await db.doc('txns/' + id).update(patch); } catch (e) { setStatus('error'); }
+      return;
+    }
+    txs = txs.map(function (t) { return t.id === id ? Object.assign({}, t, patch) : t; });
+    renderAll();
+  }
+  async function removeTx(id) {
+    if (db) {
+      try { await db.doc('txns/' + id).delete(); } catch (e) { setStatus('error'); }
+      return;
+    }
+    txs = txs.filter(function (t) { return t.id !== id; });
+    renderAll();
+  }
+
+  // ---------- adding from SMS ----------
+  async function addFromText() {
+    var text = $('sms').value;
+    var out = $('smsMsg');
+    if (!text.trim()) { out.innerHTML = '<div class="bad">Paste an SMS first.</div>'; return; }
+    var results = parseSmsText(text), lines = [], added = 0;
+    $('addBtn').disabled = true;
+    for (var i = 0; i < results.length; i++) {
+      var r = results[i];
+      if (!r.ok) { lines.push('<div class="bad">' + esc(r.error) + '</div>'); continue; }
+      var t = r.tx;
+      var dupe = t.time && txs.some(function (x) { return x.card === t.card && x.date === t.date && x.time === t.time && x.amount === t.amount && x.merchant === t.merchant; });
+      if (dupe) { lines.push('<div class="bad">Already added: ' + esc(t.merchant) + ' ' + inr(t.amount) + ' on ' + fd(t.date) + '.</div>'); continue; }
+      var g = guessCategory(t.merchant, memory);
+      var doc = { card: t.card, amount: t.amount, date: t.date, time: t.time, merchant: t.merchant, category: g.category, guessed: g.guessed, channel: defaultChannel(t.card, g.category) };
+      try { await addTx(doc); added++; lines.push('<div class="ok">Added ' + esc(cardById(t.card).short) + ' ' + inr(t.amount) + ' at ' + esc(t.merchant) + ' on ' + fd(t.date) + '.</div>'); }
+      catch (e) { lines.push('<div class="bad">Could not save ' + esc(t.merchant) + '. Try again.</div>'); }
+    }
+    $('addBtn').disabled = false;
+    out.innerHTML = lines.join('');
+    if (added) $('sms').value = '';
+  }
+
+  // ---------- rendering ----------
+  function meter(label, valueTxt, frac, tone) {
+    var w = Math.max(0, Math.min(1, isFinite(frac) ? frac : 0)) * 100;
+    return '<div class="meter ' + (tone || '') + '"><div class="mhead"><span>' + label + '</span><b class="num">' + valueTxt + '</b></div><div class="track"><i style="width:' + w + '%"></i></div></div>';
+  }
+  function fact(k, v) { return '<dt>' + k + '</dt><dd class="num">' + v + '</dd>'; }
+  function cycHead(S, name) {
+    var d = S.daysLeft;
+    return '<header><h3>' + name + '</h3><span class="cyc num">' + fd(S.cycle.start) + ' to ' + fd(S.cycle.end) + ' · ' + (d < 0 ? 'ended' : d + (d === 1 ? ' day left' : ' days left')) + '</span></header>';
+  }
+  function heroBlock(v) { return '<div class="hero"><span class="big num">' + inr(v) + '</span><span class="cap">expected cashback this cycle</span></div>'; }
+
+  function cardHsbc() {
+    var S = summarize('hsbc', txs, asOf, cfg);
+    var tone = S.room <= 0 ? 'bad' : S.earned / S.cap > 0.8 ? 'warn' : '';
+    return '<article class="card">' + cycHead(S, 'HSBC Live+') + heroBlock(S.cashback) +
+      meter('10% cashback used', inr(S.earned) + ' of ' + inr0(S.cap), S.earned / S.cap, tone) +
+      '<p class="mfoot"><b class="num">' + inr(S.room) + '</b> of cap left. About <b class="num">' + inr0(S.spendLeft) + '</b> more dining, grocery, shopping or utility spend still earns 10%.</p>' +
+      '<dl class="facts">' + fact('Eligible spend at 10%', inr0(S.accel)) + fact('Other spend at 1.5%', inr0(S.base)) + fact('No-cashback spend', inr0(S.none)) + '</dl></article>';
+  }
+  function cardAirtel() {
+    var S = summarize('airtel', txs, asOf, cfg), parts = '';
+    if (S.a > 0) {
+      var tone = S.earned25 >= S.raw25 - 0.005 ? 'good' : 'warn';
+      parts += meter('25% on Airtel bills', inr(S.earned25) + ' of ' + inr(S.raw25), S.raw25 ? S.earned25 / S.raw25 : 0, tone);
+    }
+    if (S.u > 0) {
+      parts += meter('10% on other utility bills', inr(S.earned10) + ' of ' + inr(S.raw10), S.raw10 ? S.earned10 / S.raw10 : 0, S.earned10 >= S.raw10 - 0.005 ? 'good' : 'warn');
+    }
+    var msg;
+    if (S.needBase > 0) {
+      msg = '<div class="callout">To earn the full cashback on your Airtel bills so far, spend <b class="num">' + inr0(Math.ceil(S.needBase)) + '</b> more on other purchases on this card. The 25% is limited to 2 times your 1% base cashback.</div>';
+    } else if (S.a > 0 || S.u > 0) {
+      msg = '<p class="mfoot">Cap room left: <b class="num">' + inr(S.room25) + '</b> on the 25% tier, so about <b class="num">' + inr0(S.spendLeft25) + '</b> more Airtel bills still earns 25%.</p>';
+    } else {
+      msg = '<p class="mfoot">No Airtel bills yet. Your base spend allows <b class="num">' + inr0(S.cap25 / 0.25) + '</b> of Airtel bills at 25%.</p>';
+    }
+    return '<article class="card">' + cycHead(S, 'Airtel Axis') + heroBlock(S.cashback) + parts + msg +
+      '<dl class="facts">' + fact('Base spend at 1%', inr0(S.base)) + fact('Base cashback', inr(S.B)) + fact('25% cap (2× base)', inr(S.cap25)) + fact('10% cap (1× base)', inr(S.cap10)) + fact('No-cashback spend', inr0(S.none)) + '</dl></article>';
+  }
+  function cardSuper() {
+    var S = summarize('super', txs, asOf, cfg);
+    var tone = S.room3 <= 0 ? 'bad' : S.earned3 / S.cap3 > 0.8 ? 'warn' : '';
+    var extra = S.surplus > 0.005 ? '<div class="callout">' + inr(S.surplus) + ' of 3% cashback is over the cap this cycle. Axis carries it forward for two statement cycles.</div>' : '';
+    return '<article class="card">' + cycHead(S, 'Axis Supermoney') + heroBlock(S.cashback) +
+      meter('3% on super.money payments', inr(S.earned3) + ' of ' + inr(S.cap3), S.earned3 / S.cap3, tone) +
+      '<p class="mfoot"><b class="num">' + inr(S.room3) + '</b> of cap left. About <b class="num">' + inr0(S.spendLeft3) + '</b> more in payments of ₹100 or more still earns 3%.</p>' + extra +
+      '<dl class="facts">' + fact('super.money payments at 3%', inr0(S.s3)) + fact('Other spend at 1%', inr0(S.base)) + fact('Cap: ₹100 or your 1% cashback', inr(S.cap3)) + fact('Under ₹100 or excluded', inr0(S.none)) + '</dl></article>';
+  }
+
+  function renderCards() {
+    $('cards').innerHTML = cardHsbc() + cardAirtel() + cardSuper();
+    var d = parseISO(asOf);
+    $('cardsSub').textContent = 'Each card shows the cycle that contains ' + d.d + ' ' + MON[d.m - 1] + ' ' + d.y + '.';
+  }
+
+  function renderCompare() {
+    var amt = parseFloat($('cmpAmt').value), type = $('cmpType').value, out = $('cmpOut');
+    if (!(amt > 0)) { out.innerHTML = '<li><span class="why" style="grid-column:1 / -1">Enter an amount to compare the three cards.</span></li>'; return; }
+    var res = compare(type, amt, txs, asOf, cfg);
+    var anyValue = res[0].value > 0;
+    out.innerHTML = res.map(function (r, i) {
+      var best = i === 0 && anyValue;
+      return '<li class="' + (best ? 'best' : '') + '"><span class="who">' + esc(cardById(r.card).name) + (best ? '<span class="tag">Use this</span>' : '') + '</span><span class="val num">' + inr(r.value) + '</span><span class="why">' + esc(r.note) + '</span></li>';
+    }).join('');
+  }
+
+  function renderGoals() {
+    var html = ['airtel', 'hsbc'].map(function (id) {
+      var card = cardById(id), P = yearProgress(id, txs, asOf, cfg);
+      var body;
+      if (P) {
+        body = meter('Spent this card year', inr0(P.spent) + ' of ' + inr0(P.target), P.spent / P.target, P.toGo === 0 ? 'good' : '') +
+          '<p class="mfoot">' + (P.toGo === 0 ? 'Waiver target reached. The ' + inr0(P.fee) + ' fee is waived.' : '<b class="num">' + inr0(P.toGo) + '</b> to go in <b class="num">' + P.daysLeft + '</b> days, about <b class="num">' + inr0(P.perMonth) + '</b> a month, to waive the ' + inr0(P.fee) + ' fee.') + '</p>' +
+          '<p class="cyc num">Card year ' + fd(P.start) + ' to ' + fd(P.end) + '</p>';
+      } else {
+        body = '<div class="callout info">Enter the card anniversary date to see waiver progress. The fee is ' + inr0(card.fee) + ', waived at ' + inr0(card.waiver) + ' of yearly spend.</div>';
+      }
+      return '<div class="goal"><h3>' + esc(card.name) + '</h3>' + body +
+        '<div class="inputs"><label class="field" for="ann-' + id + '">Card anniversary<input type="date" id="ann-' + id + '" data-goal="anniversary" data-card="' + id + '" value="' + esc(cfg.anniversary[id] || '') + '"></label>' +
+        '<label class="field" for="off-' + id + '">Spent before tracking, ₹<input type="number" id="off-' + id + '" inputmode="decimal" min="0" step="any" data-goal="offset" data-card="' + id + '" value="' + esc(cfg.yearOffset[id] || 0) + '" style="width:150px"></label></div></div>';
+    }).join('');
+    $('goals').innerHTML = html;
+  }
+
+  var KIND = { accel: '10% bucket', base: 'Base cashback', a25: '25% bucket', u10: '10% bucket', s3: '3% bucket', none: 'No cashback' };
+  function catSelect(t) {
+    return '<select data-id="' + esc(t.id) + '" data-field="category" aria-label="Category">' + Object.keys(CAT_LABELS).map(function (k) {
+      return '<option value="' + k + '"' + (t.category === k ? ' selected' : '') + '>' + esc(CAT_LABELS[k]) + '</option>';
+    }).join('') + '</select>';
+  }
+  function chanSelect(t) {
+    if (t.card === 'hsbc') return '<span class="muted">Not needed</span>';
+    var opts = t.card === 'airtel' ? ['normal', 'thanks'] : ['normal', 'superapp'];
+    return '<select data-id="' + esc(t.id) + '" data-field="channel" aria-label="Paid in">' + opts.map(function (k) {
+      return '<option value="' + k + '"' + (t.channel === k ? ' selected' : '') + '>' + esc(CHANNEL_LABELS[k]) + '</option>';
+    }).join('') + '</select>';
+  }
+
+  function renderAttn() {
+    var el = $('attn');
+    var list = txs.filter(function (t) { return t.guessed; }).sort(function (a, b) { return (b.date + b.time).localeCompare(a.date + a.time); }).slice(0, 12);
+    if (!list.length) { el.hidden = true; el.className = ''; el.innerHTML = ''; return; }
+    el.hidden = false; el.className = 'attn';
+    el.innerHTML = '<h2>' + list.length + (list.length === 1 ? ' spend needs' : ' spends need') + ' a category check</h2>' +
+      '<p class="small">The category and where it was paid are guesses from the merchant name. Fix them if needed, then confirm. Spends left in Not sorted yet count as base spend only, and confirming teaches the tracker that merchant.</p>' +
+      list.map(function (t) {
+        return '<div class="attn-row"><div class="who"><b>' + esc(t.merchant) + '</b><span class="small muted num">' + esc(cardById(t.card).short) + ' · ' + inr(t.amount) + ' · ' + fd(t.date) + '</span></div>' +
+          catSelect(t) + chanSelect(t) + '<button class="btn small" type="button" data-confirm="' + esc(t.id) + '">Confirm</button></div>';
+      }).join('');
+  }
+
+  function renderTx() {
+    var body = $('txBody');
+    if (!txs.length) {
+      body.innerHTML = '<tr><td colspan="8"><div class="empty">No spends yet. Paste a bank SMS above, or fill in the 3 sample SMS to see how it works.</div></td></tr>';
+      $('txSub').textContent = '';
+      return;
+    }
+    var cycles = {};
+    CARDS.forEach(function (c) { cycles[c.id] = cycleOf(asOf, c.stmtDay); });
+    var rows = txs.slice().sort(function (a, b) { return (b.date + b.time).localeCompare(a.date + a.time); });
+    body.innerHTML = rows.map(function (t) {
+      var cyc = cycles[t.card], old = !(t.date >= cyc.start && t.date <= cyc.end);
+      return '<tr class="' + (old ? 'old' : '') + '"><td class="num" style="white-space:nowrap">' + fd(t.date) + '</td><td>' + esc(cardById(t.card).short) + '</td><td style="overflow-wrap:anywhere">' + esc(t.merchant) + '</td>' +
+        '<td class="r num">' + inr(t.amount) + '</td><td>' + catSelect(t) + '</td><td>' + chanSelect(t) + '</td><td><span class="chip">' + esc(old ? 'Other cycle' : KIND[treat(t, cfg)]) + '</span></td>' +
+        '<td><button class="btn ghost small" type="button" data-del="' + esc(t.id) + '">Delete</button></td></tr>';
+    }).join('');
+    $('txSub').textContent = txs.length + (txs.length === 1 ? ' spend' : ' spends') + ' logged. Spends outside the cycle shown are greyed out.';
+  }
+
+  function renderAll() {
+    renderAttn(); renderCards(); renderCompare(); renderGoals(); renderTx();
+    $('airtelBase').checked = !!cfg.airtelBillEarnsBase;
+  }
+
+  // ---------- events ----------
+  function onCategoryOrChannel(e) {
+    var sel = e.target;
+    if (!sel.matches || !sel.matches('select[data-id]')) return;
+    var id = sel.getAttribute('data-id'), field = sel.getAttribute('data-field');
+    var t = txs.filter(function (x) { return x.id === id; })[0];
+    if (!t) return;
+    if (field === 'category') {
+      memory[merchantKey(t.merchant)] = sel.value;
+      saveConfig();
+      patchTx(id, { category: sel.value, guessed: false, channel: defaultChannel(t.card, sel.value) });
+    } else {
+      patchTx(id, { channel: sel.value, guessed: false });
+    }
+  }
+  document.addEventListener('change', function (e) {
+    var el = e.target;
+    if (el.matches && el.matches('select[data-id]') && !el.closest('#attn')) { onCategoryOrChannel(e); return; }
+    if (el.matches && el.matches('[data-goal]')) {
+      var id = el.getAttribute('data-card');
+      if (el.getAttribute('data-goal') === 'anniversary') cfg.anniversary[id] = el.value;
+      else cfg.yearOffset[id] = Number(el.value) || 0;
+      saveConfig(); renderGoals();
+    }
+  });
+  $('attn').addEventListener('change', function (e) {
+    // inside the check list, a change only edits the draft until Confirm is pressed
+    var sel = e.target;
+    if (!sel.matches || !sel.matches('select[data-id]')) return;
+    var id = sel.getAttribute('data-id'), field = sel.getAttribute('data-field');
+    var t = txs.filter(function (x) { return x.id === id; })[0];
+    if (!t) return;
+    if (field === 'category') {
+      memory[merchantKey(t.merchant)] = sel.value; saveConfig();
+      patchTx(id, { category: sel.value, channel: defaultChannel(t.card, sel.value) });
+    } else patchTx(id, { channel: sel.value });
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('button') : null;
+    if (!b) return;
+    if (b.hasAttribute('data-confirm')) {
+      var id = b.getAttribute('data-confirm');
+      var t = txs.filter(function (x) { return x.id === id; })[0];
+      if (t) { memory[merchantKey(t.merchant)] = t.category; saveConfig(); patchTx(id, { guessed: false }); }
+    } else if (b.hasAttribute('data-del')) {
+      if (b.getAttribute('data-arm') === '1') { removeTx(b.getAttribute('data-del')); return; }
+      b.setAttribute('data-arm', '1'); b.textContent = 'Sure?'; b.className = 'btn danger small';
+      setTimeout(function () { if (b.isConnected) { b.removeAttribute('data-arm'); b.textContent = 'Delete'; b.className = 'btn ghost small'; } }, 3000);
+    }
+  });
+  $('addBtn').addEventListener('click', addFromText);
+  $('sampleBtn').addEventListener('click', function () { $('sms').value = SAMPLE; $('smsMsg').innerHTML = ''; });
+  $('asOf').addEventListener('change', function () { if ($('asOf').value) { asOf = $('asOf').value; renderAll(); } });
+  $('cmpAmt').addEventListener('input', renderCompare);
+  $('cmpType').addEventListener('change', renderCompare);
+  $('airtelBase').addEventListener('change', function () { cfg.airtelBillEarnsBase = $('airtelBase').checked; saveConfig(); renderAll(); });
+
+  // ---------- start ----------
+  $('asOf').value = asOf;
+  $('cmpType').innerHTML = PAY_TYPES.map(function (p) { return '<option value="' + p.id + '">' + esc(p.label) + '</option>'; }).join('');
+  renderAll();
+
+  (async function init() {
+    try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; }
+    if (!db) { setStatus('local'); return; }
+    var slow = setTimeout(function () { if (!loaded) setStatus('slow'); }, 10000);
+    db.collection('txns').onSnapshot(function (snap) {
+      txs = snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
+      if (!snap.metadata.fromCache) { loaded = true; clearTimeout(slow); if (mode !== 'error') setStatus('saved'); }
+      renderAll();
+    }, function () { setStatus('error'); });
+    db.doc('config/main').onSnapshot(function (snap) {
+      if (snap.exists) { var d = snap.data(); cfg = mergeCfg(d.cfg); memory = Object.assign({}, d.memory || {}); }
+      renderAll();
+    }, function () { setStatus('error'); });
+  })();
+})();
+</script>

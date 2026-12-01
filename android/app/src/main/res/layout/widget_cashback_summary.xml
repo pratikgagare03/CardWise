@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="vertical"
+    android:padding="2dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="4dp">
+        <LinearLayout
+            android:id="@+id/widget_header_open"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="CASHBACK"
+                android:textColor="#B6C2D9"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/widget_total_cashback"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="₹0"
+                android:textColor="#00F5D4"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/widget_compare_button"
+            android:layout_width="wrap_content"
+            android:layout_height="22dp"
+            android:background="@drawable/widget_pill_teal"
+            android:gravity="center"
+            android:paddingHorizontal="8dp"
+            android:text="Compare"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+        <ImageView
+            android:id="@+id/widget_refresh_button"
+            android:layout_width="30dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/widget_card_hsbc"
+            android:contentDescription="Refresh cashback"
+            android:padding="5dp"
+            android:src="@drawable/widget_refresh" />
+    </LinearLayout>
+
+    <TextView
+            android:id="@+id/widget_updated_time"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:paddingEnd="4dp"
+            android:text="Updated 14:36"
+            android:textColor="#A6AFBF"
+            android:textSize="10sp" />
+
+    <LinearLayout
+        android:id="@+id/widget_card_hsbc"
+        style="@style/WidgetCardRow"
+        android:background="@drawable/widget_card_hsbc">
+        <LinearLayout style="@style/WidgetCardContent">
+            <LinearLayout style="@style/WidgetCardTitleRow">
+                <TextView android:id="@+id/widget_hsbc_name" style="@style/WidgetCardName" android:text="HSBC Live+ · 8d left" />
+                <TextView android:id="@+id/widget_hsbc_cashback" style="@style/WidgetCashback" android:text="₹0" android:textColor="#00F5D4" />
+            </LinearLayout>
+            <ProgressBar android:id="@+id/widget_hsbc_progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="3dp" android:progressDrawable="@drawable/widget_progress_hsbc" android:max="1000" android:progress="0" />
+            <LinearLayout style="@style/WidgetCardDetailRow">
+                <TextView android:id="@+id/widget_hsbc_usage" style="@style/WidgetCardDetail" android:text="₹0 / ₹1,200 (10%)" />
+                <TextView android:id="@+id/widget_hsbc_detail" style="@style/WidgetCardDetailRight" android:text="₹12,000 left @10%" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_card_airtel"
+        style="@style/WidgetCardRow"
+        android:background="@drawable/widget_card_airtel">
+        <LinearLayout style="@style/WidgetCardContent">
+            <LinearLayout style="@style/WidgetCardTitleRow">
+                <TextView android:id="@+id/widget_airtel_name" style="@style/WidgetCardName" android:text="Airtel Axis · 10d left" />
+                <TextView android:id="@+id/widget_airtel_cashback" style="@style/WidgetCashback" android:text="₹0" android:textColor="#FF5D9E" />
+            </LinearLayout>
+            <ProgressBar android:id="@+id/widget_airtel_progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="3dp" android:progressDrawable="@drawable/widget_progress_airtel" android:max="1000" android:progress="0" />
+            <LinearLayout style="@style/WidgetCardDetailRow">
+                <TextView android:id="@+id/widget_airtel_usage" style="@style/WidgetCardDetail" android:text="Airtel ₹0 · Other ₹0" />
+                <TextView                 android:id="@+id/widget_airtel_detail" style="@style/WidgetCardDetailRight" android:text="₹0" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_card_super"
+        style="@style/WidgetCardRow"
+        android:background="@drawable/widget_card_super">
+        <LinearLayout style="@style/WidgetCardContent">
+            <LinearLayout style="@style/WidgetCardTitleRow">
+                <TextView android:id="@+id/widget_super_name" style="@style/WidgetCardName" android:text="Supermoney · 14d left" />
+                <TextView android:id="@+id/widget_super_cashback" style="@style/WidgetCashback" android:text="₹0" android:textColor="#C084FC" />
+            </LinearLayout>
+            <ProgressBar android:id="@+id/widget_super_progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="3dp" android:progressDrawable="@drawable/widget_progress_super" android:max="1000" android:progress="0" />
+            <LinearLayout style="@style/WidgetCardDetailRow">
+                <TextView android:id="@+id/widget_super_usage" style="@style/WidgetCardDetail" android:text="₹0 / ₹100 (3%)" />
+                <TextView android:id="@+id/widget_super_detail" style="@style/WidgetCardDetailRight" android:text="₹3,333 left @3%" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_card_kotak"
+        style="@style/WidgetCardRow"
+        android:background="@drawable/widget_card_kotak"
+        android:visibility="gone">
+        <LinearLayout style="@style/WidgetCardContent">
+            <LinearLayout style="@style/WidgetCardTitleRow">
+                <TextView android:id="@+id/widget_kotak_name" style="@style/WidgetCardName" android:text="Kotak 811" />
+                <TextView android:id="@+id/widget_kotak_cashback" style="@style/WidgetCashback" android:text="₹0" android:textColor="#38D6C5" />
+            </LinearLayout>
+            <ProgressBar android:id="@+id/widget_kotak_progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="3dp" android:progressDrawable="@drawable/widget_progress_kotak" android:max="1000" android:progress="0" />
+            <LinearLayout style="@style/WidgetCardDetailRow">
+                <TextView android:id="@+id/widget_kotak_usage" style="@style/WidgetCardDetail" android:text="₹0 / ₹500 (5%)" />
+                <TextView android:id="@+id/widget_kotak_detail" style="@style/WidgetCardDetailRight" android:text="₹500 cap left" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_pending_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:background="@drawable/widget_pill_warn"
+        android:gravity="center"
+        android:padding="3dp"
+        android:text="Items need review"
+        android:textColor="#F5B942"
+        android:textSize="9sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+</LinearLayout>

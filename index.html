@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Widget 4x2 and stale state</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0;font-family:'Inter',system-ui,sans-serif}
+.w{--wbg:rgba(23,26,33,0.96);--border:#2A2F3B;--text:#EEF1F6;--muted:#A6AFBF;--track:#2A303C;--accent:#8B93FF;--onaccent:#12134A;--good:#4ADE80;--warn:#F5B942;--warnbg:#2A200A;--warnborder:#6B5316;--warntext:#FBD98A;--danger:#FF6B6B}
+.num{font-variant-numeric:tabular-nums}
+.row{display:grid;grid-template-columns:78px 1fr 112px;align-items:center;gap:8px;min-height:32px}
+.bar{height:7px;border-radius:99px;background:var(--track);overflow:hidden}
+</style>
+</helmet>
+<div style="width:390px;height:470px;box-sizing:border-box;background:linear-gradient(180deg,#5C9BD1 0%,#8DC0E6 45%,#C7B24F 100%);position:relative;overflow:hidden">
+
+  <div class="w" style="position:absolute;left:16px;top:28px;width:358px;box-sizing:border-box;background:var(--wbg);border:1px solid var(--border);border-radius:24px;padding:12px 14px;color:var(--text)">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div style="display:flex;align-items:baseline;gap:8px"><span class="num" style="font-size:24px;font-weight:700;color:var(--good)">₹1,365</span><span style="font-size:11px;color:var(--muted)">this cycle · 19:06</span></div>
+      <div style="background:var(--accent);color:var(--onaccent);font-size:13px;font-weight:700;border-radius:999px;min-height:40px;padding:0 16px;display:flex;align-items:center">Compare</div>
+    </div>
+    <div class="row"><span style="font-size:13px;font-weight:600">HSBC Live+</span><div class="bar"><div style="width:84%;height:100%;background:var(--warn)"></div></div><span class="num" style="font-size:11px;text-align:right">₹1,954 left @10%</span></div>
+    <div class="row"><span style="font-size:13px;font-weight:600">Airtel Axis</span><div class="bar"><div style="width:100%;height:100%;background:var(--danger)"></div></div><span style="font-size:11px;text-align:right">Cap full</span></div>
+    <div class="row"><span style="font-size:13px;font-weight:600">Supermoney</span><div class="bar"><div style="width:30%;height:100%;background:var(--good)"></div></div><span class="num" style="font-size:11px;text-align:right">₹2,328 left @3%</span></div>
+  </div>
+
+  <div class="w" style="position:absolute;left:16px;top:226px;width:358px;box-sizing:border-box;background:var(--wbg);border:1px solid var(--warnborder);border-radius:24px;padding:12px 14px;color:var(--text)">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div style="display:flex;align-items:baseline;gap:8px"><span class="num" style="font-size:24px;font-weight:700;color:var(--muted)">₹1,365</span><span style="font-size:11px;color:var(--warn);font-weight:600">Updated 2 days ago</span></div>
+      <div style="background:var(--warnbg);color:var(--warntext);border:1px solid var(--warnborder);font-size:13px;font-weight:700;border-radius:999px;min-height:40px;padding:0 16px;display:flex;align-items:center">Refresh</div>
+    </div>
+    <div style="font-size:12px;color:var(--warntext);margin:4px 0 6px;line-height:1.4">These numbers may be out of date. Open the app to sync SMS and email.</div>

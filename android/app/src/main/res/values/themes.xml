@@ -1,0 +1,4 @@
+<resources>
+    <!-- Compose handles all theming. This XML theme only suppresses the system action bar. -->
+    <style name="Theme.SmartExpenses" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

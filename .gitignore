@@ -33,3 +33,20 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Local credentials and environment configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+key.properties
+secrets.properties
+
+# Local screenshots and generated source snapshots
+/Screenshot_*.jpg.jpeg
+/required_source_files.txt
+/summary-widget-mockup.html
+/claude_help artifacts/Smart_Expenses_all_files/
+/claude_help artifacts/Smart_Expenses_all_files.zip
