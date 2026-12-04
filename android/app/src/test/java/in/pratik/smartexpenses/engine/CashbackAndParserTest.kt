@@ -7,9 +7,18 @@ import java.time.LocalDate
 class CashbackAndParserTest {
 
     private val cfg = AppConfig()
+    private val sbiBpcl = CustomCardDef(
+        id = "BPCL", name = "SBI BPCL Octane", last4 = "1234",
+        stmtDay = 20, baseRatePct = 1.0, fuelRatePct = 6.25, fuelMonthlyCap = 625.0,
+        rewardsArePoints = true, rewardPointsLabel = "SBI Reward Points",
+        fuelRewardPointsPer100 = 25.0, fuelRewardPointValueInr = 0.25,
+        fuelSurchargeRatePct = 1.0, fuelSurchargeWaiverPct = 100.0,
+        fuelSurchargeWaiverCap = 100.0, fuelSurchargeWaiverMaxTransaction = 4000.0,
+        fuelSurchargeGstPct = 18.0,
+    )
 
     @Test
-    fun `compare picker merges food shopping and estimates BPCL fuel rewards after surcharge waiver`() {
+    fun `BPCL fuel comparison shows points waiver GST and net benefit separately`() {
         assertEquals(
             listOf(PayType.DINING, PayType.GROCERY, PayType.SHOPPING_ONLINE, PayType.UPI, PayType.AIRTEL_BILL, PayType.UTILITY, PayType.OTHER),
             PayType.pickerOptions,
@@ -17,23 +26,142 @@ class CashbackAndParserTest {
         assertEquals("Food, grocery & in-store shopping", PayType.DINING.label)
 
         val date = LocalDate.of(2026, 11, 25)
-        val bpcl = CustomCardDef(
-            id = "BPCL", name = "SBI BPCL Octane", last4 = "6592",
-            stmtDay = 20, baseRatePct = 0.25, fuelRatePct = 6.25, fuelMonthlyCap = 625.0,
-        )
-        val previousFuelSpend = Transaction(
-            "fuel-old", "BPCL", 9000.0, date, "", "BPCL PUMP", Category.FUEL, Channel.NORMAL, false,
-        )
-        val fuelResult = compare(
+        val posResult = compare(
             PayType.FUEL,
-            2000.0,
-            listOf(previousFuelSpend),
-            LocalDate.of(2026, 12, 1),
-            cfg.copy(customCards = listOf(bpcl)),
+            3000.0,
+            emptyList(),
+            date,
+            cfg.copy(customCards = listOf(sbiBpcl)),
+        ).first { it.cardKey == "BPCL" }
+        val upiResult = compare(
+            PayType.FUEL_UPI,
+            3000.0,
+            emptyList(),
+            date,
+            cfg.copy(customCards = listOf(sbiBpcl)),
         ).first { it.cardKey == "BPCL" }
 
-        assertEquals(62.5, fuelResult.value, 0.01) // ₹125 expected, limited by the remaining ₹62.50 fuel cap.
-        assertTrue(fuelResult.note.contains("after surcharge waiver"))
+        assertEquals(212.1, posResult.value, 0.01)
+        assertEquals(750.0, posResult.benefitComponents.first { it.label == "Fuel reward points" }.amount, 0.01)
+        assertEquals(187.5, posResult.benefitComponents.first { it.label == "Reward value" }.amount, 0.01)
+        assertEquals(30.0, posResult.benefitComponents.first { it.label == "Surcharge waiver" }.amount, 0.01)
+        assertEquals(5.4, posResult.benefitComponents.first { it.label == "GST on surcharge" }.amount, 0.01)
+        assertTrue(posResult.note.contains("7.07%"))
+        assertEquals(187.5, upiResult.value, 0.01)
+        assertTrue(upiResult.note.contains("6.25%"))
+        assertFalse(upiResult.benefitComponents.any {
+            it.label == "Fuel surcharge" || it.label == "Surcharge waiver" || it.label == "GST on surcharge"
+        })
+        assertEquals(6.25, sbiBpcl.fuelRewardValueRatePct(), 0.01)
+        assertEquals(7.07, sbiBpcl.fuelNetReturnRatePct(FuelPaymentMode.BPCL_POS), 0.01)
+        assertEquals(6.25, sbiBpcl.fuelNetReturnRatePct(FuelPaymentMode.RUPAY_UPI), 0.01)
+    }
+
+    @Test
+    fun `BPCL surcharge waiver enforces transaction and statement cycle limits`() {
+        val date = LocalDate.of(2026, 11, 25)
+        val previousPosFuel = (1..3).map { index ->
+            Transaction(
+                "pos-$index", "BPCL", 3000.0, date.plusDays(index.toLong()), "",
+                "BPCL PUMP", Category.FUEL, Channel.NORMAL, false,
+                fuelPaymentMode = FuelPaymentMode.BPCL_POS,
+            )
+        }
+        val config = cfg.copy(customCards = listOf(sbiBpcl))
+        val capped = compare(
+            PayType.FUEL,
+            3000.0,
+            previousPosFuel,
+            LocalDate.of(2026, 12, 1),
+            config,
+        ).first { it.cardKey == "BPCL" }
+        val overTransactionLimit = compare(
+            PayType.FUEL,
+            5000.0,
+            emptyList(),
+            date,
+            config,
+        ).first { it.cardKey == "BPCL" }
+
+        assertEquals(10.0, capped.benefitComponents.first { it.label == "Surcharge waiver" }.amount, 0.01)
+        assertEquals(67.1, capped.value, 0.01)
+        assertEquals(0.0, overTransactionLimit.benefitComponents.firstOrNull { it.label == "Surcharge waiver" }?.amount ?: 0.0, 0.01)
+        assertEquals(303.5, overTransactionLimit.value, 0.01)
+    }
+
+    @Test
+    fun `BPCL summary counts fuel points and only eligible POS waivers`() {
+        val date = LocalDate.of(2026, 11, 25)
+        val txs = listOf(
+            Transaction("pos-1", "BPCL", 3000.0, date, "", "BPCL PUMP", Category.FUEL, Channel.NORMAL, false, fuelPaymentMode = FuelPaymentMode.BPCL_POS),
+            Transaction("upi-1", "BPCL", 3000.0, date.plusDays(1), "", "BPCL PUMP", Category.FUEL, Channel.NORMAL, false, fuelPaymentMode = FuelPaymentMode.RUPAY_UPI),
+            Transaction("pos-2", "BPCL", 5000.0, date.plusDays(2), "", "BPCL PUMP", Category.FUEL, Channel.NORMAL, false, fuelPaymentMode = FuelPaymentMode.BPCL_POS),
+        )
+        val summary = summarizeCustom(sbiBpcl, txs, LocalDate.of(2026, 12, 1))
+
+        assertEquals(11000.0, summary.fuelSpend, 0.01)
+        assertEquals(2500.0, summary.fuelRewardPoints, 0.01)
+        assertEquals(625.0, summary.fuelRewardValue, 0.01)
+        assertEquals(30.0, summary.fuelSurchargeWaiver, 0.01)
+        assertEquals(80.0, summary.fuelSurcharge, 0.01)
+        assertEquals(14.4, summary.fuelSurchargeGst, 0.01)
+        assertEquals(640.6, summary.fuelNetBenefit, 0.01)
+        assertEquals(2500.0, summary.cashback, 0.01)
+    }
+
+    @Test
+    fun `BPCL SMS mode inference excludes UPI from POS surcharge eligibility`() {
+        val pos = parseSmsBlock(
+            "Your SBI card XX1234 transaction of INR 3000 at BPCL PUMP on 25-Nov-2026",
+            LocalDate.of(2026, 11, 25),
+            customLast4s = setOf("1234"),
+        ).filterIsInstance<ParseResult.Success>().single()
+        val upi = parseSmsBlock(
+            "Your SBI card XX1234 transaction of INR 3000 at BPCL PUMP via UPI on 25-Nov-2026",
+            LocalDate.of(2026, 11, 25),
+            customLast4s = setOf("1234"),
+        ).filterIsInstance<ParseResult.Success>().single()
+
+        assertEquals(FuelPaymentMode.BPCL_POS, pos.fuelPaymentMode)
+        assertEquals(FuelPaymentMode.RUPAY_UPI, upi.fuelPaymentMode)
+        assertEquals(FuelPaymentMode.UNKNOWN, inferFuelPaymentMode("Spent Rs 3000 at IOCL", "IOCL"))
+    }
+
+    @Test
+    fun `BPCL fuel rewards and surcharge waiver policies can be configured independently`() {
+        val date = LocalDate.of(2026, 11, 25)
+        val rewardOnlyCard = sbiBpcl.copy(
+            fuelSurchargeRatePct = 0.0,
+            fuelSurchargeWaiverPct = 0.0,
+            fuelSurchargeWaiverCap = null,
+            fuelSurchargeWaiverMaxTransaction = null,
+        )
+        val waiverOnlyCard = sbiBpcl.copy(
+            fuelRatePct = 0.0,
+            fuelMonthlyCap = 0.0,
+            fuelRewardPointsPer100 = 0.0,
+            fuelRewardPointValueInr = 0.0,
+        )
+        val rewardOnly = compare(
+            PayType.FUEL,
+            3000.0,
+            emptyList(),
+            date,
+            cfg.copy(customCards = listOf(rewardOnlyCard)),
+        ).first { it.cardKey == "BPCL" }
+        val waiverOnly = compare(
+            PayType.FUEL,
+            3000.0,
+            emptyList(),
+            date,
+            cfg.copy(customCards = listOf(waiverOnlyCard)),
+        ).first { it.cardKey == "BPCL" }
+
+        assertEquals(187.5, rewardOnly.value, 0.01)
+        assertFalse(rewardOnly.benefitComponents.any { it.label == "Surcharge waiver" })
+        assertEquals(24.6, waiverOnly.value, 0.01)
+        assertEquals(0.0, waiverOnly.benefitComponents.first { it.label == "Reward value" }.amount, 0.01)
+        assertEquals(30.0, waiverOnly.benefitComponents.first { it.label == "Surcharge waiver" }.amount, 0.01)
     }
 
     @Test
@@ -337,31 +465,31 @@ class CashbackAndParserTest {
     @Test
     fun `parses Kotak debit, SBI add-on, HDFC Spent Rs, and resolves HSBC add-ons`() {
         val today = LocalDate.of(2026, 11, 10)
-        val customLast4s = setOf("6845", "6592", "1732", "4250")
+        val customLast4s = setOf("1234", "5678", "1357", "2468")
 
-        val kotakSms = "Rs.710.00 spent via Kotak Debit Card XX6845 at JITENDRA CLOTH  SANGAMNER on 09/11/2026. Avl bal Rs.12631.54 Not you?Tap https://kotak.bank.in/KBANKT/Fraud"
+        val kotakSms = "Rs.1234.00 spent via Kotak Debit Card XX5678 at TEST STORE on 01/11/2026. Avl bal Rs.23456.78 Not you?Tap https://kotak.bank.in/KBANKT/Fraud"
         val r1 = parseSmsBlock(kotakSms, today, customLast4s)
         assertEquals(1, r1.size)
         val ok1 = r1[0] as ParseResult.Success
-        assertEquals("6845", ok1.last4)
-        assertEquals(710.0, ok1.amount, 0.01)
-        assertEquals(LocalDate.of(2026, 11, 9), ok1.date)
+        assertEquals("5678", ok1.last4)
+        assertEquals(1234.0, ok1.amount, 0.01)
+        assertEquals(LocalDate.of(2026, 11, 1), ok1.date)
 
-        val sbiAddonSms = "Rs.4,151.27 spent on your SBI Credit Card ending 1732 at CHAITANYAPETROLEUMPR on 09/11/26. Trxn. not done by you? Report at https://sbicard.com/Dispute"
+        val sbiAddonSms = "Rs.321.45 spent on your SBI Credit Card ending 1357 at TEST PETROL on 08/11/26. Trxn. not done by you? Report at https://sbicard.com/Dispute"
         val r2 = parseSmsBlock(sbiAddonSms, today, customLast4s)
         assertEquals(1, r2.size)
         val ok2 = r2[0] as ParseResult.Success
-        assertEquals("1732", ok2.last4)
-        assertEquals(4151.27, ok2.amount, 0.01)
-        assertEquals(LocalDate.of(2026, 11, 9), ok2.date)
+        assertEquals("1357", ok2.last4)
+        assertEquals(321.45, ok2.amount, 0.01)
+        assertEquals(LocalDate.of(2026, 11, 8), ok2.date)
 
-        val hdfcSms = "Spent Rs.25697 On HDFC Bank Card 4250 At ASSPL On 2026-11-05:16:23:01.Not You? To Block+Reissue Call 18002586161/SMS BLOCK CC 4250 to 7308080808"
+        val hdfcSms = "Spent Rs.1234 On HDFC Bank Card 2468 At TEST STORE On 2026-11-06:16:23:01."
         val r3 = parseSmsBlock(hdfcSms, today, customLast4s)
         assertEquals(1, r3.size)
         val ok3 = r3[0] as ParseResult.Success
-        assertEquals("4250", ok3.last4)
-        assertEquals(25697.0, ok3.amount, 0.01)
-        assertEquals(LocalDate.of(2026, 11, 5), ok3.date)
+        assertEquals("2468", ok3.last4)
+        assertEquals(1234.0, ok3.amount, 0.01)
+        assertEquals(LocalDate.of(2026, 11, 6), ok3.date)
         assertEquals("16:23:01", ok3.time)
 
         assertEquals(CardId.HSBC, cardByLast4("7369")?.id)

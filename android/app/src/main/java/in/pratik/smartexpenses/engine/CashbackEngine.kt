@@ -103,6 +103,19 @@ enum class Channel { NORMAL, THANKS, SUPERAPP;
     }
 }
 
+enum class FuelPaymentMode { UNKNOWN, BPCL_POS, RUPAY_UPI }
+
+fun inferFuelPaymentMode(message: String, merchant: String): FuelPaymentMode {
+    val isBpclMerchant = listOf("BPCL", "BHARAT PETROLEUM", "CHAITANYA PETROLEUM")
+        .any { merchant.contains(it, ignoreCase = true) }
+    if (!isBpclMerchant) return FuelPaymentMode.UNKNOWN
+    return if (Regex("""\bUPI\b""", RegexOption.IGNORE_CASE).containsMatchIn(message)) {
+        FuelPaymentMode.RUPAY_UPI
+    } else {
+        FuelPaymentMode.BPCL_POS
+    }
+}
+
 private val KEYWORD_RULES: List<Pair<Category, List<String>>> = listOf(
     Category.NOREWARD        to listOf(
         "RENT", "CRED RENT", "NOBROKER", "HOUSING", "WALLET", "ADD MONEY",
@@ -196,6 +209,20 @@ data class CustomCardDef(
     val fuelRatePct: Double = 0.0,
     /** Reward-value cap for fuel in a statement cycle. */
     val fuelMonthlyCap: Double? = null,
+    /** SBI Reward Points earned per ₹100 of eligible BPCL fuel spend. */
+    val fuelRewardPointsPer100: Double = 0.0,
+    /** Rupee value of one BPCL fuel reward point. */
+    val fuelRewardPointValueInr: Double = 0.0,
+    /** Fuel surcharge charged as a percentage of the transaction amount. */
+    val fuelSurchargeRatePct: Double = 0.0,
+    /** Percentage of the fuel surcharge waived for eligible transactions. */
+    val fuelSurchargeWaiverPct: Double = 0.0,
+    /** Maximum fuel surcharge waiver per statement cycle. */
+    val fuelSurchargeWaiverCap: Double? = null,
+    /** Maximum transaction amount eligible for a fuel surcharge waiver. */
+    val fuelSurchargeWaiverMaxTransaction: Double? = null,
+    /** GST charged on the fuel surcharge; it is not waived. */
+    val fuelSurchargeGstPct: Double = 18.0,
     /** Partner Tata brand reward for Tanishq: 5% Infinity or 2% Plus. */
     val tanishqRatePct: Double = 0.0,
     /** NeuCoins are reward points, so keep them out of the dashboard's cash total. */
@@ -204,7 +231,31 @@ data class CustomCardDef(
     val rewardPointsLabel: String = "Reward points",
     /** User confirmed this custom-card rate against their current card terms. */
     val rateVerified: Boolean = false,
+    /** Import this primary card's purchases from Gmail when SMS alerts are unavailable. */
+    val emailSyncPrimary: Boolean = false,
 )
+
+fun CustomCardDef.fuelRewardValueRatePct(): Double {
+    if (fuelMonthlyCap != null && fuelMonthlyCap <= 0.0) return 0.0
+    return if (fuelRewardPointsPer100 > 0.0) {
+        fuelRewardPointsPer100 * fuelRewardPointValueInr
+    } else fuelRatePct
+}
+
+fun CustomCardDef.fuelNetReturnRatePct(paymentMode: FuelPaymentMode): Double {
+    val surchargePct = if (paymentMode == FuelPaymentMode.RUPAY_UPI) {
+        0.0
+    } else {
+        fuelSurchargeRatePct.coerceAtLeast(0.0)
+    }
+    val canWaive = paymentMode == FuelPaymentMode.BPCL_POS &&
+        fuelSurchargeWaiverPct > 0.0 &&
+        (fuelSurchargeWaiverCap == null || fuelSurchargeWaiverCap > 0.0) &&
+        (fuelSurchargeWaiverMaxTransaction == null || fuelSurchargeWaiverMaxTransaction > 0.0)
+    val waiverPct = if (canWaive) surchargePct * fuelSurchargeWaiverPct / 100.0 else 0.0
+    val gstPct = surchargePct * fuelSurchargeGstPct / 100.0
+    return fuelRewardValueRatePct() + waiverPct - gstPct
+}
 
 data class AppConfig(
     val hsbcNewFrom: LocalDate = HSBC_NEW_FROM,
@@ -280,6 +331,7 @@ data class Transaction(
     val heldMatchId: String? = null,
     val arrivedAt: String? = null,
     val recheckCategory: Boolean = false,
+    val fuelPaymentMode: FuelPaymentMode = FuelPaymentMode.UNKNOWN,
 ) {
     val card: CardId? get() = runCatching { CardId.valueOf(cardKey) }.getOrNull()
 
@@ -300,7 +352,9 @@ data class Transaction(
 fun Transaction.isEmailOnlyPrimary(): Boolean {
     val origins = sources.split('|').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
     val hasEmail = "email" in origins || reviewStatus.startsWith("EMAIL", ignoreCase = true)
-    return hasEmail && "sms" !in origins && "manual" !in origins && !holder.equals("add-on", ignoreCase = true)
+    return hasEmail && "sms" !in origins && "manual" !in origins &&
+        !holder.equals("add-on", ignoreCase = true) &&
+        !holder.equals("email-primary", ignoreCase = true)
 }
 
 enum class AlertType { REFUND, DECLINED }
@@ -407,6 +461,13 @@ sealed class CycleSummary {
         val earned: Double,
         val room: Double?,
         override val cashback: Double,
+        val fuelSpend: Double = 0.0,
+        val fuelRewardPoints: Double = 0.0,
+        val fuelRewardValue: Double = 0.0,
+        val fuelSurcharge: Double = 0.0,
+        val fuelSurchargeWaiver: Double = 0.0,
+        val fuelSurchargeGst: Double = 0.0,
+        val fuelNetBenefit: Double = 0.0,
     ) : CycleSummary()
 }
 
@@ -506,14 +567,51 @@ fun summarizeCustom(def: CustomCardDef, txs: List<Transaction>, asOf: LocalDate)
             tx.category !in listOf(Category.NOREWARD, Category.INSURANCE_EDU, Category.FUEL, Category.UTILITY, Category.AIRTEL)
         } else {
             tx.category != Category.NOREWARD && tx.category != Category.INSURANCE_EDU &&
-                (tx.category != Category.FUEL || (def.fuelRatePct > 0.0 && isBpclFuel(tx)))
+                (tx.category != Category.FUEL ||
+                    ((def.fuelRatePct > 0.0 || def.fuelRewardPointsPer100 > 0.0) && isBpclFuel(tx)))
         }
     }
     val eligible = eligibleTxs.sumOf { it.amount }
     val rate = def.baseRatePct / 100.0
-    val rawFuel = eligibleTxs.filter(::isBpclFuel)
-        .sumOf { it.amount * def.fuelRatePct / 100.0 }
-    val fuelEarned = def.fuelMonthlyCap?.let { rawFuel.coerceAtMost(it) } ?: rawFuel
+    val fuelTxs = list.filter(::isBpclFuel)
+    val fuelSpend = fuelTxs.sumOf { it.amount }
+    val rawFuelPoints = if (def.fuelRewardPointsPer100 > 0.0) {
+        fuelTxs.sumOf { it.amount * def.fuelRewardPointsPer100 / 100.0 }
+    } else 0.0
+    val rawFuelValue = if (def.fuelRewardPointsPer100 > 0.0 && def.fuelRewardPointValueInr > 0.0) {
+        rawFuelPoints * def.fuelRewardPointValueInr
+    } else {
+        fuelTxs.sumOf { it.amount * def.fuelRatePct / 100.0 }
+    }
+    val fuelRewardValue = def.fuelMonthlyCap?.let { rawFuelValue.coerceAtMost(it.coerceAtLeast(0.0)) }
+        ?: rawFuelValue
+    val fuelRewardPoints = if (rawFuelValue > 0.0 && rawFuelPoints > 0.0) {
+        rawFuelPoints * fuelRewardValue / rawFuelValue
+    } else 0.0
+    val fuelEarned = when {
+        def.rewardsArePoints && rawFuelPoints > 0.0 -> fuelRewardPoints
+        else -> fuelRewardValue
+    }
+    val fuelSurcharge = fuelTxs
+        .filter { it.fuelPaymentMode != FuelPaymentMode.RUPAY_UPI }
+        .sumOf { it.amount * def.fuelSurchargeRatePct / 100.0 }
+    val fuelSurchargeGst = fuelSurcharge * def.fuelSurchargeGstPct / 100.0
+    var waiverRoom = def.fuelSurchargeWaiverCap ?: Double.POSITIVE_INFINITY
+    var fuelSurchargeWaiver = 0.0
+    if (def.fuelSurchargeRatePct > 0.0 && def.fuelSurchargeWaiverPct > 0.0) {
+        fuelTxs.asSequence()
+            .filter { it.fuelPaymentMode == FuelPaymentMode.BPCL_POS }
+            .filter { def.fuelSurchargeWaiverMaxTransaction?.let { limit -> it.amount <= limit } ?: true }
+            .sortedWith(compareBy<Transaction> { it.date }.thenBy { it.time }.thenBy { it.id })
+            .forEach { tx ->
+                val waiver = minOf(
+                    tx.amount * def.fuelSurchargeRatePct / 100.0 * def.fuelSurchargeWaiverPct / 100.0,
+                    waiverRoom,
+                )
+                fuelSurchargeWaiver += waiver
+                waiverRoom = (waiverRoom - waiver).coerceAtLeast(0.0)
+            }
+    }
     val raw = eligibleTxs.filter { it.category != Category.FUEL }.sumOf { tx ->
         val txRate = if (tx.category == Category.TANISHQ && def.tanishqRatePct > 0) def.tanishqRatePct / 100.0 else rate
         val rawPointsOrCashback = tx.amount * txRate
@@ -534,6 +632,13 @@ fun summarizeCustom(def: CustomCardDef, txs: List<Transaction>, asOf: LocalDate)
         earned        = earned,
         room          = room,
         cashback      = earned,
+        fuelSpend = fuelSpend,
+        fuelRewardPoints = fuelRewardPoints,
+        fuelRewardValue = fuelRewardValue,
+        fuelSurcharge = fuelSurcharge,
+        fuelSurchargeWaiver = fuelSurchargeWaiver,
+        fuelSurchargeGst = fuelSurchargeGst,
+        fuelNetBenefit = fuelRewardValue + fuelSurchargeWaiver - fuelSurchargeGst,
     )
 }
 
@@ -630,7 +735,8 @@ enum class PayType(val label: String) {
     DINING("Food, grocery & in-store shopping"),
     GROCERY("Grocery"),
     SHOPPING("Shopping (in-store / mall)"),
-    FUEL("Fuel"),
+    FUEL("Fuel · BPCL POS"),
+    FUEL_UPI("Fuel · RuPay UPI"),
     SHOPPING_ONLINE("Shopping online (Amazon / Flipkart / Myntra)"),
     UTILITY("Utility bill"),
     AIRTEL_BILL("Airtel bill"),
@@ -650,6 +756,7 @@ data class CompareResult(
     val note: String,
     /** Non-null when [value] is a reward-point count rather than cash. */
     val rewardPointsLabel: String? = null,
+    val benefitComponents: List<CompareBenefit> = emptyList(),
 ) {
     val card: CardId? get() = runCatching { CardId.valueOf(cardKey) }.getOrNull()
 
@@ -657,7 +764,15 @@ data class CompareResult(
         this(card.name, cardById(card).name, value, note)
 }
 
+data class CompareBenefit(
+    val label: String,
+    val amount: Double,
+    val rewardPointsLabel: String? = null,
+    val isDeduction: Boolean = false,
+)
+
 fun compare(type: PayType, amount: Double, txs: List<Transaction>, asOf: LocalDate, cfg: AppConfig): List<CompareResult> {
+    val isFuel = type == PayType.FUEL || type == PayType.FUEL_UPI
     val comparisonTxs = txs.filter { it.date >= COMPARE_HISTORY_START && !it.isEmailOnlyPrimary() }
     val h = summarize(CardId.HSBC,   comparisonTxs, asOf, cfg) as CycleSummary.Hsbc
     val a = summarize(CardId.AIRTEL, comparisonTxs, asOf, cfg) as CycleSummary.Airtel
@@ -668,7 +783,7 @@ fun compare(type: PayType, amount: Double, txs: List<Transaction>, asOf: LocalDa
     // HSBC
     results += if (type == PayType.UPI) {
         CompareResult(CardId.HSBC, 0.0, "Cannot pay by UPI.")
-    } else if (type == PayType.FUEL) {
+    } else if (isFuel) {
         CompareResult(CardId.HSBC, 0.0, "Fuel is excluded.")
     } else if (type == PayType.SHOPPING_ONLINE) {
         // Amazon/Flipkart/Myntra excluded from HSBC 10% accel — only base 1.5%
@@ -689,7 +804,7 @@ fun compare(type: PayType, amount: Double, txs: List<Transaction>, asOf: LocalDa
 
     // Airtel
     results += when (type) {
-        PayType.FUEL -> CompareResult(CardId.AIRTEL, 0.0, "Fuel is excluded.")
+        PayType.FUEL, PayType.FUEL_UPI -> CompareResult(CardId.AIRTEL, 0.0, "Fuel is excluded.")
         PayType.AIRTEL_BILL -> {
             val value = floor(0.25 * amount).coerceAtMost(a.room25)
             val need = (12.5 * (a.airtelBillSpend + amount) - a.effectiveBase).coerceAtLeast(0.0)
@@ -715,7 +830,7 @@ fun compare(type: PayType, amount: Double, txs: List<Transaction>, asOf: LocalDa
     // Supermoney
     results += when {
         amount < 100 -> CompareResult(CardId.SUPER, 0.0, "Payments under ₹100 earn nothing.")
-        type in listOf(PayType.UTILITY, PayType.AIRTEL_BILL, PayType.FUEL) ->
+        type in listOf(PayType.UTILITY, PayType.AIRTEL_BILL, PayType.FUEL, PayType.FUEL_UPI) ->
             CompareResult(CardId.SUPER, 0.0, "Utility and telecom are excluded.")
         type == PayType.UPI -> {
             val value = (0.03 * amount).coerceAtMost(s.room3)
@@ -733,27 +848,58 @@ fun compare(type: PayType, amount: Double, txs: List<Transaction>, asOf: LocalDa
 
     // Custom cards
     for (custom in cfg.customCards) {
-        if (type == PayType.FUEL) {
-            val summary = summarizeCustom(custom, txs, asOf) as CycleSummary.Custom
-            val fuelTxs = txs.filter { tx ->
-                tx.cardKey == custom.id && tx.category == Category.FUEL &&
-                    tx.date in summary.cycleStart..summary.cycleEnd &&
-                    tx.reviewStatus !in setOf("EMAIL_DUPLICATE", "SMS_DUPLICATE", "MANUAL_DUPLICATE") &&
-                    listOf("BPCL", "BHARAT PETROLEUM", "CHAITANYA PETROLEUM")
-                        .any { tx.merchant.contains(it, ignoreCase = true) }
-            }
-            val fuelEarned = fuelTxs.sumOf { it.amount * custom.fuelRatePct / 100.0 }
-                .let { earned -> custom.fuelMonthlyCap?.let(earned::coerceAtMost) ?: earned }
-            val fuelRoom = custom.fuelMonthlyCap?.let { (it - fuelEarned).coerceAtLeast(0.0) }
+        if (isFuel) {
+            val summary = summarizeCustom(custom, comparisonTxs, asOf) as CycleSummary.Custom
+            val fuelPointsRaw = if (custom.fuelRewardPointsPer100 > 0.0) {
+                amount * custom.fuelRewardPointsPer100 / 100.0
+            } else 0.0
+            val fuelValueRaw = if (fuelPointsRaw > 0.0 && custom.fuelRewardPointValueInr > 0.0) {
+                fuelPointsRaw * custom.fuelRewardPointValueInr
+            } else amount * custom.fuelRatePct / 100.0
+            val fuelRoom = custom.fuelMonthlyCap
+                ?.let { (it - summary.fuelRewardValue).coerceAtLeast(0.0) }
                 ?: Double.POSITIVE_INFINITY
-            val room = minOf(fuelRoom, summary.room ?: Double.POSITIVE_INFINITY)
-            val estimate = if (custom.fuelRatePct > 0.0) minOf(amount * custom.fuelRatePct / 100.0, room) else 0.0
+            val rewardValue = if (custom.fuelRatePct > 0.0 || custom.fuelRewardPointsPer100 > 0.0) {
+                minOf(fuelValueRaw, fuelRoom)
+            } else 0.0
+            val rewardPoints = if (fuelValueRaw > 0.0 && fuelPointsRaw > 0.0) {
+                fuelPointsRaw * rewardValue / fuelValueRaw
+            } else 0.0
+            val isPos = type == PayType.FUEL
+            val surcharge = if (isPos) amount * custom.fuelSurchargeRatePct / 100.0 else 0.0
+            val surchargeGst = surcharge * custom.fuelSurchargeGstPct / 100.0
+            val amountEligibleForWaiver = custom.fuelSurchargeWaiverMaxTransaction
+                ?.let { amount <= it } ?: true
+            val waiverRoom = custom.fuelSurchargeWaiverCap
+                ?.let { (it - summary.fuelSurchargeWaiver).coerceAtLeast(0.0) }
+                ?: Double.POSITIVE_INFINITY
+            val surchargeWaiver = if (
+                isPos && amountEligibleForWaiver && custom.fuelSurchargeRatePct > 0.0 &&
+                custom.fuelSurchargeWaiverPct > 0.0
+            ) {
+                minOf(surcharge * custom.fuelSurchargeWaiverPct / 100.0, waiverRoom)
+            } else 0.0
+            val netBenefit = rewardValue + surchargeWaiver - surchargeGst
+            val netReturnPct = if (amount > 0.0) netBenefit / amount * 100.0 else 0.0
             val note = when {
-                custom.fuelRatePct <= 0.0 -> "No fuel reward configured."
-                estimate <= 0.0 -> "Fuel reward cap used up."
-                else -> "${custom.fuelRatePct}% fuel rewards after surcharge waiver."
+                custom.fuelRatePct <= 0.0 && custom.fuelRewardPointsPer100 <= 0.0 -> "No fuel reward configured."
+                type == PayType.FUEL_UPI && custom.fuelSurchargeWaiverPct > 0.0 ->
+                    "RuPay UPI earns fuel rewards; the surcharge waiver applies only to eligible POS transactions."
+                amountEligibleForWaiver && isPos && surchargeWaiver == 0.0 && custom.fuelSurchargeWaiverCap != null ->
+                    "Fuel reward cap or surcharge-waiver cap used up."
+                !amountEligibleForWaiver -> "Fuel reward applies; POS surcharge waiver is limited to ₹${custom.fuelSurchargeWaiverMaxTransaction?.toLong()} per transaction."
+                custom.fuelRewardPointsPer100 > 0.0 ->
+                    "${custom.fuelRewardPointsPer100} ${custom.rewardPointsLabel} per ₹100; POS waiver limited by the remaining cycle cap."
+                else -> "${custom.fuelRatePct}% fuel reward value."
+            } + " Net effective return ${"%.2f".format(java.util.Locale.ROOT, netReturnPct)}%."
+            val components = buildList {
+                if (rewardPoints > 0.0) add(CompareBenefit("Fuel reward points", rewardPoints, custom.rewardPointsLabel))
+                add(CompareBenefit("Reward value", rewardValue))
+                if (surcharge > 0.0) add(CompareBenefit("Fuel surcharge", surcharge))
+                if (isPos && custom.fuelSurchargeWaiverPct > 0.0) add(CompareBenefit("Surcharge waiver", surchargeWaiver))
+                if (surchargeGst > 0.0) add(CompareBenefit("GST on surcharge", surchargeGst, isDeduction = true))
             }
-            results += CompareResult(custom.id, custom.name, estimate, note)
+            results += CompareResult(custom.id, custom.name, netBenefit, note, benefitComponents = components)
         } else if (type == PayType.UPI && !custom.isDebit) {
             results += CompareResult(custom.id, custom.name, 0.0, "Custom card UPI rewards not configured.")
         } else if (custom.isDebit && type in listOf(PayType.UPI, PayType.UTILITY, PayType.AIRTEL_BILL)) {

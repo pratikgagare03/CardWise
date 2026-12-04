@@ -119,6 +119,7 @@ class SmsReceiver : BroadcastReceiver() {
                         sender = sender,
                         arrivedAt = arrivedAt,
                         avl = result.avl,
+                        fuelPaymentMode = result.fuelPaymentMode,
                     ) ?: continue
 
                     val suspect = repository.findSuspectDuplicateFor(tx)

@@ -13,14 +13,6 @@ data class EmailSyncStatus(
     val running: Boolean = false,
 )
 
-/** Holds a user-authorized, short-lived ID token only in process memory until the one-shot worker consumes it. */
-object EmailSyncTokenCache {
-    @Volatile private var pendingToken: String? = null
-
-    @Synchronized fun publish(token: String) { pendingToken = token }
-    @Synchronized fun consume(): String? = pendingToken.also { pendingToken = null }
-}
-
 class EmailSyncStatusStore private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("email_sync_status", Context.MODE_PRIVATE)
     private val flow = MutableStateFlow(read())

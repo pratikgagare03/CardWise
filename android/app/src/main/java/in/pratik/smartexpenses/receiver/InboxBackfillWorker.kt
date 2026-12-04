@@ -89,6 +89,7 @@ class InboxBackfillWorker @AssistedInject constructor(
                                 sender = sender,
                                 arrivedAt = Instant.ofEpochMilli(ts).toString(),
                                 avl = result.avl,
+                                fuelPaymentMode = result.fuelPaymentMode,
                             )
                             if (inserted != null) imported++
                         }

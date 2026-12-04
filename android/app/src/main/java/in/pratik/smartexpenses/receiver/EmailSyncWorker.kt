@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.*
-import androidx.credentials.exceptions.GetCredentialException
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import `in`.pratik.smartexpenses.auth.AuthRepository
@@ -52,12 +51,15 @@ class EmailSyncWorker @AssistedInject constructor(
         syncStatus.started()
 
         try {
+            val sessionToken = authRepository.sessionTokenFor(endpoint)
+            if (sessionToken == null) {
+                syncStatus.failed("Open the app and tap Sync now to authorize scheduled Gmail sync")
+                Log.w(TAG, "Gmail sync needs an authorized device session")
+                return@withContext Result.success()
+            }
             repository.scanLegacyDuplicatesOnce()
             val after = configStore.emailAfterRowForAddonBackfill()
-            // User-triggered sync publishes a token fetched with the foreground Activity context.
-            // Scheduled work still attempts an authorized-account refresh without storing tokens.
-            val idToken = EmailSyncTokenCache.consume() ?: authRepository.freshIdToken(applicationContext)
-            val rows = api.fetch(endpoint, idToken, after).rows
+            val rows = api.fetch(endpoint, sessionToken, after).rows
             var imported = 0
             var skipped = 0
             var held = 0
@@ -71,26 +73,42 @@ class EmailSyncWorker @AssistedInject constructor(
                 val date = parseFeedDate(item.optString("date", ""))
                 val merchant = item.optString("merchant", "").trim()
                 val holder = item.optString("holder", "").trim().takeUnless { it.equals("null", true) }.orEmpty()
+                val time = item.optString("time", "").trim()
                 val arrivedAt = item.optString("arrivedAt", "").takeIf { it.isNotBlank() }
                 val avl = item.optDouble("avl", Double.NaN).takeIf { it.isFinite() }
                 val outstanding = item.optDouble("outstanding", Double.NaN).takeIf { it.isFinite() }
                 if (messageId.isNotBlank() && last4.length == 4 && amount.isFinite() && amount > 0 && date != null) {
                     when (repository.emailCardNumberRole(last4)) {
-                        EmailCardNumberRole.ADD_ON -> {
-                            val outcome = repository.insertFromEmail(messageId, last4, merchant, amount, date, arrivedAt.orEmpty(), avl, outstanding, holder)
+                        EmailCardNumberRole.ADD_ON, EmailCardNumberRole.PRIMARY_EMAIL -> {
+                            val outcome = repository.insertFromEmail(
+                                messageId = messageId,
+                                last4 = last4,
+                                merchant = merchant,
+                                amount = amount,
+                                date = date,
+                                arrivalTime = arrivedAt.orEmpty(),
+                                time = time,
+                                avl = avl,
+                                outstanding = outstanding,
+                                holder = holder,
+                            )
                             if (outcome != null) {
                                 when (outcome.action) {
                                     DedupeAction.INSERT -> imported++
                                     DedupeAction.MERGE, DedupeAction.SKIP -> skipped++
                                     DedupeAction.HOLD -> held++
                                 }
-                                if (outcome.action == DedupeAction.HOLD) {
-                                    outcome.transaction?.toDomain()?.let { tx ->
-                            notifications.showDuplicateAlert(
-                                tx,
-                                "Another transaction has the same card, amount, and date; verify whether both charges succeeded",
-                            )
-                        }
+                                outcome.transaction?.toDomain()?.let { tx ->
+                                    when (outcome.action) {
+                                        DedupeAction.HOLD -> notifications.showDuplicateAlert(
+                                            tx,
+                                            "Another transaction has the same card, amount, and date; verify whether both charges succeeded",
+                                        )
+                                        DedupeAction.INSERT -> repository.findSuspectDuplicateFor(tx)?.let { suspect ->
+                                            notifications.showDuplicateAlert(tx, suspect.reason)
+                                        }
+                                        else -> Unit
+                                    }
                                 }
                             } else skipped++
                         }
@@ -123,16 +141,16 @@ class EmailSyncWorker @AssistedInject constructor(
             Log.i(TAG, "Gmail sync succeeded: ${rows.length()} feed rows; added=$imported skipped=$skipped held=$held")
             Result.success(workDataOf("email_imported" to imported, "email_skipped" to skipped, "email_held" to held))
         } catch (e: Exception) {
-            if (e is GetCredentialException) {
-                syncStatus.failed("Open the app and tap Sync now to refresh Google sign-in")
-                Log.w(TAG, "Background Gmail sync needs an interactive Google account selection")
-                return@withContext Result.failure()
+            if (e is IllegalStateException && e.message?.contains("Saved Gmail authorization") == true) {
+                syncStatus.failed(e.message ?: "Saved Gmail authorization is unavailable; sign in again")
+                Log.e(TAG, "Saved Gmail authorization could not be decrypted")
+                return@withContext Result.success()
             }
             if (e is BackendException && (e.status == 401 || e.status == 403)) {
                 authRepository.invalidateSession()
                 syncStatus.failed("Sign-in expired; sign in again")
-                Log.e(TAG, "Gmail sync authentication rejected (${e.status}); sign-in is required again")
-                return@withContext Result.failure()
+                Log.e(TAG, "Gmail sync session rejected (${e.status}); sign-in is required again")
+                return@withContext Result.success()
             }
             Log.e(TAG, "Gmail sync failed; retrying (${e.javaClass.simpleName})")
             syncStatus.failed(e.message ?: e.javaClass.simpleName)
@@ -163,8 +181,7 @@ class EmailSyncWorker @AssistedInject constructor(
             )
         }
 
-        fun syncNow(context: Context, idToken: String) {
-            EmailSyncTokenCache.publish(idToken)
+        fun syncNow(context: Context) {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "$WORK_NAME-now", ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<EmailSyncWorker>().build(),

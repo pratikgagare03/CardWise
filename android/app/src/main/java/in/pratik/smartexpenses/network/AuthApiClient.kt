@@ -9,6 +9,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 data class FeedResponse(val rows: JSONArray, val authenticatedEmail: String? = null)
+data class AuthorizedEmailSession(val email: String, val sessionToken: String)
 
 class BackendException(val status: Int, message: String) : Exception(message)
 
@@ -20,8 +21,19 @@ class AuthApiClient @Inject constructor() {
             ?: throw BackendException(500, "The server did not confirm the signed-in account.")
     }
 
-    fun fetch(endpoint: String, idToken: String, after: Long): FeedResponse {
-        val response = post(endpoint, feedBody(idToken, after))
+    fun createSession(endpoint: String, idToken: String): AuthorizedEmailSession {
+        return parseAuthorizedSession(post(endpoint, createSessionBody(idToken)))
+    }
+
+    fun revokeSession(endpoint: String, sessionToken: String) {
+        val response = post(endpoint, revokeSessionBody(sessionToken))
+        if (!response.optBoolean("ok")) {
+            throw BackendException(500, "The server did not revoke the Gmail sync session.")
+        }
+    }
+
+    fun fetch(endpoint: String, sessionToken: String, after: Long): FeedResponse {
+        val response = post(endpoint, feedBody(sessionToken, after))
         val rows = response.optJSONArray("rows")
             ?: throw BackendException(500, "The server response did not contain transaction rows.")
         return FeedResponse(rows)
@@ -60,8 +72,22 @@ class AuthApiClient @Inject constructor() {
         internal fun validationBody(idToken: String): JSONObject =
             JSONObject().put("idToken", idToken).put("validateOnly", true)
 
-        internal fun feedBody(idToken: String, after: Long): JSONObject =
-            JSONObject().put("idToken", idToken).put("after", after)
+        internal fun createSessionBody(idToken: String): JSONObject =
+            JSONObject().put("idToken", idToken).put("createSession", true)
+
+        internal fun parseAuthorizedSession(response: JSONObject): AuthorizedEmailSession {
+            val email = response.optString("email").takeIf { it.isNotBlank() }
+                ?: throw BackendException(500, "The server did not confirm the signed-in account.")
+            val sessionToken = response.optString("sessionToken").takeIf { it.isNotBlank() }
+                ?: throw BackendException(500, "The server did not create a Gmail sync session.")
+            return AuthorizedEmailSession(email, sessionToken)
+        }
+
+        internal fun revokeSessionBody(sessionToken: String): JSONObject =
+            JSONObject().put("sessionToken", sessionToken).put("revokeSession", true)
+
+        internal fun feedBody(sessionToken: String, after: Long): JSONObject =
+            JSONObject().put("sessionToken", sessionToken).put("after", after)
 
         internal fun parseResponse(httpCode: Int, text: String): JSONObject {
             val json = runCatching { JSONObject(text) }.getOrElse {

@@ -24,7 +24,7 @@ import kotlin.math.abs
 
 data class IngestOutcome(val action: DedupeAction, val transaction: TransactionEntity? = null)
 data class ReviewExtras(val unassigned: List<UnassignedAlertEntity>, val dismissedGapKeys: Set<String>)
-enum class EmailCardNumberRole { PRIMARY, ADD_ON, UNKNOWN }
+enum class EmailCardNumberRole { PRIMARY, PRIMARY_EMAIL, ADD_ON, UNKNOWN }
 
 private fun TransactionEntity.asDedupe() = DedupeTransaction(
     id = id, card = card, account = card, amount = amount, date = date.toLocalDate(), merchant = merchant,
@@ -58,10 +58,10 @@ class TransactionRepository @Inject constructor(
     suspend fun emailCardNumberRole(last4: String): EmailCardNumberRole {
         val cfg = configStore.config()
         val cardKey = resolveCardKey(last4, cfg) ?: return EmailCardNumberRole.UNKNOWN
-        return if (isAddonCardNumber(last4, cardKey, cfg)) {
-            EmailCardNumberRole.ADD_ON
-        } else {
-            EmailCardNumberRole.PRIMARY
+        return when {
+            isAddonCardNumber(last4, cardKey, cfg) -> EmailCardNumberRole.ADD_ON
+            allowsPrimaryEmail(cardKey, cfg) -> EmailCardNumberRole.PRIMARY_EMAIL
+            else -> EmailCardNumberRole.PRIMARY
         }
     }
 
@@ -82,13 +82,16 @@ class TransactionRepository @Inject constructor(
     private fun isAddonCardNumber(last4: String, cardKey: String, cfg: AppConfig): Boolean =
         last4 != primaryLast4(cardKey, cfg) && resolveCardKey(last4, cfg) == cardKey
 
+    private fun allowsPrimaryEmail(cardKey: String, cfg: AppConfig): Boolean =
+        cfg.customCards.any { it.id == cardKey && it.emailSyncPrimary }
+
     // ── Insert spend ──────────────────────────────────────────────────────────
 
     suspend fun ingest(alert: IncomingAlert, allowPreviouslySeen: Boolean = false, triggerWidgetRefresh: Boolean = true): IngestOutcome? {
         val cfg = configStore.config()
         val cardKey = resolveCardKey(alert.last4, cfg) ?: return null
         val isEmail = alert.source.equals("email", ignoreCase = true)
-        if (isEmail && !isAddonCardNumber(alert.last4, cardKey, cfg)) return null
+        if (isEmail && !isAddonCardNumber(alert.last4, cardKey, cfg) && !allowsPrimaryEmail(cardKey, cfg)) return null
         if (alert.messageId.isBlank()) return null
         val entity = TransactionEntity(
             id = UUID.randomUUID().toString(), card = cardKey, amount = alert.amount,
@@ -96,6 +99,7 @@ class TransactionRepository @Inject constructor(
             category = alert.category.name, channel = alert.channel.name, guessed = alert.guessed,
             reviewStatus = "", avl = alert.avl, outstanding = alert.outstanding, holder = alert.holder,
             sources = alert.source, status = "ACTIVE", arrivedAt = alert.arrivedAt,
+            fuelPaymentMode = alert.fuelPaymentMode.name,
         )
         val outcome = withSerializedIngest { database.withTransaction {
             if (isEmail && !allowPreviouslySeen && dao.hasImportedEmail(alert.messageId)) {
@@ -127,6 +131,9 @@ class TransactionRepository @Inject constructor(
                         category = if (alert.source == "manual") entity.category else old.category,
                         channel = if (alert.source == "manual") entity.channel else old.channel,
                         guessed = if (alert.source == "manual") entity.guessed else old.guessed,
+                        fuelPaymentMode = if (alert.fuelPaymentMode != FuelPaymentMode.UNKNOWN) {
+                            alert.fuelPaymentMode.name
+                        } else old.fuelPaymentMode,
                     )
                     dao.update(updated)
                     IngestOutcome(DedupeAction.MERGE, updated)
@@ -159,6 +166,7 @@ class TransactionRepository @Inject constructor(
         sender: String = "",
         arrivedAt: String? = null,
         avl: Double? = null,
+        fuelPaymentMode: FuelPaymentMode = FuelPaymentMode.UNKNOWN,
     ): Transaction? {
         val cfg = configStore.config()
         val cardKey = resolveCardKey(last4, cfg) ?: return null
@@ -170,6 +178,7 @@ class TransactionRepository @Inject constructor(
             messageId = key, last4 = last4, card = cardKey, merchant = merchant, amount = amount,
             date = date, time = time, avl = avl, holder = if (isAddonCardNumber(last4, cardKey, cfg)) "add-on" else "primary",
             arrivedAt = arrivedAt, source = "sms", category = category, channel = channel, guessed = guessed,
+            fuelPaymentMode = fuelPaymentMode,
         ), triggerWidgetRefresh = triggerWidgetRefresh) ?: return null
         return outcome.transaction?.toDomain()
     }
@@ -182,6 +191,7 @@ class TransactionRepository @Inject constructor(
         amount: Double,
         date: LocalDate,
         arrivalTime: String,
+        time: String = "",
         avl: Double? = null,
         outstanding: Double? = null,
         holder: String? = null,
@@ -192,8 +202,12 @@ class TransactionRepository @Inject constructor(
         val (category, guessed) = guessCategory(merchant, memory)
         return ingest(IncomingAlert(
             messageId = messageId, last4 = last4, card = cardKey, merchant = merchant.trim(), amount = amount,
-            date = date, time = "", avl = avl, outstanding = outstanding,
-            holder = if (isAddonCardNumber(last4, cardKey, cfg)) "add-on" else holder,
+            date = date, time = time.takeIf(::isValidClockTime).orEmpty(), avl = avl, outstanding = outstanding,
+            holder = when {
+                isAddonCardNumber(last4, cardKey, cfg) -> "add-on"
+                allowsPrimaryEmail(cardKey, cfg) -> "email-primary"
+                else -> holder
+            },
             arrivedAt = arrivalTime, source = "email", category = category,
             channel = defaultChannel(cardKey, category), guessed = guessed,
         ))
@@ -310,6 +324,7 @@ class TransactionRepository @Inject constructor(
         date: LocalDate,
         category: Category,
         channel: Channel = defaultChannel(cardKey, category),
+        fuelPaymentMode: FuelPaymentMode = FuelPaymentMode.UNKNOWN,
     ): Transaction? {
         val cfg = configStore.config()
         val card = runCatching { CardId.valueOf(cardKey) }.getOrNull()
@@ -321,6 +336,7 @@ class TransactionRepository @Inject constructor(
             time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")),
             source = "manual", category = category, channel = channel,
             guessed = category == Category.UNSORTED,
+            fuelPaymentMode = fuelPaymentMode,
         )) ?: return null
         if (category != Category.UNSORTED && cleanMerchant != "Add-on spend") {
             configStore.setMerchantCategory(merchantKey(cleanMerchant), category)
@@ -331,7 +347,15 @@ class TransactionRepository @Inject constructor(
     /** Returns duplicate metadata if [tx] matches another spend on the same card within 15 min. */
     suspend fun findSuspectDuplicateFor(tx: Transaction): SuspectDuplicate? {
         val cardTxs = dao.forCard(tx.cardKey).map { it.toDomain() }
-        return detectSuspectDuplicates(cardTxs)[tx.id]
+        val suspects = detectSuspectDuplicates(cardTxs)
+        return suspects[tx.id] ?: suspects.values.firstOrNull { it.partnerTxId == tx.id }
+            ?.let {
+                SuspectDuplicate(
+                    txId = tx.id,
+                    partnerTxId = it.txId,
+                    reason = "Another transaction has the same card, amount, and merchant; confirm whether both succeeded",
+                )
+            }
     }
 
     // ── Insert refund / decline alert ─────────────────────────────────────────
@@ -419,6 +443,7 @@ class TransactionRepository @Inject constructor(
             guessed = tx.guessed, reviewStatus = tx.reviewStatus, status = tx.status, sources = tx.sources,
             avl = tx.avl, outstanding = tx.outstanding, holder = tx.holder, heldMatchId = tx.heldMatchId,
             arrivedAt = tx.arrivedAt, recheckCategory = tx.recheckCategory,
+            fuelPaymentMode = tx.fuelPaymentMode.name,
         ))
         widgetUpdater.refreshAll()
     }

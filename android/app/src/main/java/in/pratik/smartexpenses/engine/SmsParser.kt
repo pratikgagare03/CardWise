@@ -17,6 +17,7 @@ sealed class ParseResult {
         val date: LocalDate,
         val time: String,     // "HH:mm:ss" or "" (HSBC messages carry no time)
         val avl: Double? = null,
+        val fuelPaymentMode: FuelPaymentMode = FuelPaymentMode.UNKNOWN,
     ) : ParseResult()
 
     data class Alert(
@@ -144,7 +145,11 @@ private fun parseHsbc(seg: String): ParseResult {
         ?: return ParseResult.Failure("Could not read date from HSBC SMS.")
     val avl = Regex("""(?:Avl|Available)\s+limit\s*:?\s*INR\s*([\d,]+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
         .find(seg)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
-    return ParseResult.Success(m.groupValues[1], cleanMerchant(m.groupValues[2]), amount, date, "", avl)
+    val merchant = cleanMerchant(m.groupValues[2])
+    return ParseResult.Success(
+        m.groupValues[1], merchant, amount, date, "", avl,
+        inferFuelPaymentMode(seg, merchant),
+    )
 }
 
 /** Tries to parse a single Axis SMS segment (Airtel Axis or Supermoney). */
@@ -169,7 +174,11 @@ private fun parseAxis(seg: String): ParseResult {
 
     val avl = Regex("""(?:Avl|Available)\s+limit\s*:?\s*INR\s*([\d,]+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
         .find(seg)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
-    return ParseResult.Success(cardMatch.groupValues[1], cleanMerchant(rest), amount, date, time, avl)
+    val merchant = cleanMerchant(rest)
+    return ParseResult.Success(
+        cardMatch.groupValues[1], merchant, amount, date, time, avl,
+        inferFuelPaymentMode(seg, merchant),
+    )
 }
 
 /**
@@ -312,7 +321,10 @@ private fun parseGenericCustomCard(
         ?.takeIf { !it.matches(Regex("""\d{1,2}[/-]\d{1,2}[/-]\d{2,4}""")) }
         ?: "Card Spend"
 
-    return ParseResult.Success(cardMatch.groupValues[1], merchant, amount, date, time)
+    return ParseResult.Success(
+        cardMatch.groupValues[1], merchant, amount, date, time,
+        fuelPaymentMode = inferFuelPaymentMode(text, merchant),
+    )
 }
 
 /**

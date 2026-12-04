@@ -2,6 +2,7 @@ package `in`.pratik.smartexpenses.network
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.json.JSONObject
 import org.junit.Test
 
 class AuthApiClientTest {
@@ -11,10 +12,38 @@ class AuthApiClientTest {
         assertTrue(body.getBoolean("validateOnly"))
     }
 
-    @Test fun syncRequestIncludesCursorAndIdTokenInJsonBody() {
-        val body = AuthApiClient.feedBody("short-lived-token", 100L)
+    @Test fun createSessionRequestIncludesIdTokenAndCreateFlag() {
+        val body = AuthApiClient.createSessionBody("short-lived-token")
         assertEquals("short-lived-token", body.getString("idToken"))
+        assertTrue(body.getBoolean("createSession"))
+    }
+
+    @Test fun authorizedSessionResponseRequiresEmailAndSessionToken() {
+        val session = AuthApiClient.parseAuthorizedSession(
+            JSONObject("""{"email":"user@example.com","sessionToken":"device-session-token"}"""),
+        )
+        assertEquals("user@example.com", session.email)
+        assertEquals("device-session-token", session.sessionToken)
+    }
+
+    @Test fun authorizedSessionResponseRejectsMissingToken() {
+        val error = runCatching {
+            AuthApiClient.parseAuthorizedSession(JSONObject("""{"email":"user@example.com"}"""))
+        }.exceptionOrNull() as BackendException
+        assertEquals(500, error.status)
+    }
+
+    @Test fun syncRequestIncludesCursorAndSessionTokenInJsonBody() {
+        val body = AuthApiClient.feedBody("device-session-token", 100L)
+        assertEquals("device-session-token", body.getString("sessionToken"))
         assertEquals(100L, body.getLong("after"))
+        assertEquals(2, body.length())
+    }
+
+    @Test fun revokeRequestIncludesOnlyTheSessionTokenAndAction() {
+        val body = AuthApiClient.revokeSessionBody("device-session-token")
+        assertEquals("device-session-token", body.getString("sessionToken"))
+        assertTrue(body.getBoolean("revokeSession"))
         assertEquals(2, body.length())
     }
 

@@ -2,12 +2,14 @@
 // Setup is in the steps below. Paste email_parser.js into the same project as a second file named Parser.gs.
 //
 // 1. Gmail: create a label called card-alerts. Add a filter for each bank's alert sender
-//    (Settings > Filters) with "Apply the label: card-alerts". Do not tick "Delete it" on that filter.
+//    (Settings > Filters) with "Apply the label: card-alerts". Include bankalerts@kotak.bank.in
+//    for Kotak alerts. Do not tick "Delete it" on that filter.
 // 2. Create a Google Sheet. Extensions > Apps Script. Paste this file as Code.gs and email_parser.js as Parser.gs.
 // 3. Set ALLOWED_EMAIL and WEB_CLIENT_ID from your Google OAuth setup.
 // 4. Run installTrigger() once and approve the Gmail/Sheets permissions.
 // 5. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
-// Android POSTs a short-lived Google ID token in the JSON body. Every request is verified here.
+// Android exchanges a foreground Google ID token for a revocable per-device session.
+// Scheduled syncs use that session so background work never needs interactive sign-in.
 
 const ALLOWED_EMAIL = 'your-personal-account@gmail.com';
 const WEB_CLIENT_ID = 'your-web-client-id.apps.googleusercontent.com';
@@ -15,6 +17,8 @@ const LABEL = 'card-alerts';
 const DONE_LABEL = 'card-alerts-done';
 const UNPARSED_LABEL = 'card-alerts-unparsed';
 const SHEET_NAME = 'alerts';
+const SESSION_PREFIX = 'cardwise_session_';
+const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const COLUMNS = ['row', 'messageId', 'arrivedAt', 'source', 'bank', 'last4', 'account', 'holder', 'needsCard',
   'amount', 'date', 'time', 'merchant', 'avl', 'outstanding'];
 
@@ -104,15 +108,40 @@ function doPost(e) {
   } catch (_) {
     return json_({ error: 'invalid_request', statusCode: 400 });
   }
-  const idToken = String(body.idToken || '');
-  if (!idToken) return json_({ error: 'unauthorized', statusCode: 401 });
-  let email;
-  try {
-    email = verifyGoogleIdToken_(idToken);
-  } catch (err) {
-    return json_({ error: 'authentication_failed', statusCode: err.statusCode || 401 });
+
+  if (body.createSession === true) {
+    let email;
+    try {
+      email = verifiedEmailFromIdToken_(body.idToken);
+    } catch (err) {
+      return json_({ error: 'authentication_failed', statusCode: err.statusCode || 401 });
+    }
+    const token = createSession_(email);
+    return json_({ ok: true, email: email, sessionToken: token });
   }
-  if (body.validateOnly === true) return json_({ ok: true, email: email });
+  if (body.revokeSession === true) {
+    revokeSession_(String(body.sessionToken || ''));
+    return json_({ ok: true });
+  }
+
+  const sessionToken = String(body.sessionToken || '');
+  if (sessionToken) {
+    try {
+      verifySession_(sessionToken);
+    } catch (err) {
+      return json_({ error: 'authentication_failed', statusCode: err.statusCode || 401 });
+    }
+  } else {
+    // Keep the original ID-token protocol working for clients not yet updated.
+    let email;
+    try {
+      email = verifiedEmailFromIdToken_(body.idToken);
+    } catch (err) {
+      return json_({ error: 'authentication_failed', statusCode: err.statusCode || 401 });
+    }
+    if (body.validateOnly === true) return json_({ ok: true, email: email });
+  }
+
   const after = Number(body.after || 0);
   if (!Number.isFinite(after) || after < 0) return json_({ error: 'invalid_request', statusCode: 400 });
   try {
@@ -120,6 +149,60 @@ function doPost(e) {
   } catch (_) {
     return json_({ error: 'backend_error', statusCode: 500 });
   }
+}
+
+function verifiedEmailFromIdToken_(idToken) {
+  if (!idToken) throw authError_(401);
+  return verifyGoogleIdToken_(String(idToken));
+}
+
+function createSession_(email) {
+  // UUIDs are generated server-side; only their hash is persisted.
+  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  const properties = PropertiesService.getScriptProperties();
+  removeExpiredSessions_(properties);
+  properties.setProperty(SESSION_PREFIX + digestSessionToken_(token), JSON.stringify({
+    email: email,
+    expiresAt: Date.now() + SESSION_TTL_MS
+  }));
+  return token;
+}
+
+function verifySession_(token) {
+  if (!/^[a-f0-9]{64}$/i.test(token)) throw authError_(401);
+  const properties = PropertiesService.getScriptProperties();
+  const key = SESSION_PREFIX + digestSessionToken_(token);
+  let session;
+  try { session = JSON.parse(properties.getProperty(key) || '{}'); } catch (_) { session = {}; }
+  if (!session.expiresAt || session.expiresAt <= Date.now() ||
+      String(session.email || '').toLowerCase() !== ALLOWED_EMAIL.trim().toLowerCase()) {
+    properties.deleteProperty(key);
+    throw authError_(401);
+  }
+  session.expiresAt = Date.now() + SESSION_TTL_MS;
+  properties.setProperty(key, JSON.stringify(session));
+}
+
+function revokeSession_(token) {
+  if (!/^[a-f0-9]{64}$/i.test(token)) return;
+  PropertiesService.getScriptProperties().deleteProperty(SESSION_PREFIX + digestSessionToken_(token));
+}
+
+function removeExpiredSessions_(properties) {
+  const now = Date.now();
+  const all = properties.getProperties();
+  Object.keys(all).forEach(function (key) {
+    if (key.indexOf(SESSION_PREFIX) !== 0) return;
+    let session;
+    try { session = JSON.parse(all[key]); } catch (_) { session = {}; }
+    if (!session.expiresAt || Number(session.expiresAt) <= now) properties.deleteProperty(key);
+  });
+}
+
+function digestSessionToken_(token) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token, Utilities.Charset.UTF_8)
+    .map(function (value) { return ('0' + (value & 0xff).toString(16)).slice(-2); })
+    .join('');
 }
 
 // Google verifies the signature and claims. Never trust a decoded token or a client-supplied email.
@@ -187,6 +270,10 @@ function getTransactionsAfter_(after) {
       } else if (last4 === '1732') {
         o.account = 'sbi';
         o.holder = 'add-on';
+        o.needsCard = false;
+      } else if (String(o.bank || '').toLowerCase() === 'kotak') {
+        o.account = 'kotak';
+        o.holder = 'primary';
         o.needsCard = false;
       }
       return o;

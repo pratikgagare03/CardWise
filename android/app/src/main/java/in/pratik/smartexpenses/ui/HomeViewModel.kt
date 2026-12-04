@@ -274,9 +274,10 @@ class HomeViewModel @Inject constructor(
         date: LocalDate,
         category: Category,
         channel: Channel,
+        fuelPaymentMode: FuelPaymentMode = FuelPaymentMode.UNKNOWN,
     ) {
         viewModelScope.launch {
-            repository.insertManualTransaction(cardKey, merchant, amount, date, category, channel)
+            repository.insertManualTransaction(cardKey, merchant, amount, date, category, channel, fuelPaymentMode)
         }
     }
 

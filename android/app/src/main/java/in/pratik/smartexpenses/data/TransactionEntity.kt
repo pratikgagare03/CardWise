@@ -8,6 +8,7 @@ import androidx.room.*
 import `in`.pratik.smartexpenses.engine.CardId
 import `in`.pratik.smartexpenses.engine.Category
 import `in`.pratik.smartexpenses.engine.Channel
+import `in`.pratik.smartexpenses.engine.FuelPaymentMode
 
 import `in`.pratik.smartexpenses.engine.Transaction
 import `in`.pratik.smartexpenses.engine.toLocalDate
@@ -38,6 +39,7 @@ data class TransactionEntity(
     val heldMatchId: String? = null,
     val arrivedAt: String? = null,
     @ColumnInfo(defaultValue = "0") val recheckCategory: Boolean = false,
+    @ColumnInfo(defaultValue = "'UNKNOWN'") val fuelPaymentMode: String = FuelPaymentMode.UNKNOWN.name,
 ) {
     fun toDomain() = Transaction(
         id           = id,
@@ -58,6 +60,8 @@ data class TransactionEntity(
         heldMatchId = heldMatchId,
         arrivedAt = arrivedAt,
         recheckCategory = recheckCategory,
+        fuelPaymentMode = runCatching { FuelPaymentMode.valueOf(fuelPaymentMode) }
+            .getOrDefault(FuelPaymentMode.UNKNOWN),
     )
 }
 

@@ -360,7 +360,7 @@ fun SettingsScreen(
             }
             Text(
                 if (editingEmailSync) "Enter the HTTPS Apps Script web app URL. Access is authenticated with your Google account."
-                else "The Apps Script URL is saved. Google ID tokens are short-lived and are never stored by the app.",
+                else "Google ID tokens are never stored. Background sync uses an encrypted device session; Android may defer its six-hour schedule for battery conditions.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextMuted,
             )
@@ -372,7 +372,7 @@ fun SettingsScreen(
             if (emailSyncStatus.running) Text("Gmail sync is running…", style = MaterialTheme.typography.bodySmall, color = NeonSky)
             if (emailSyncStatus.lastError.isNotBlank()) Text("Last sync error: ${emailSyncStatus.lastError}", style = MaterialTheme.typography.bodySmall, color = NeonRed)
             Text(
-                "Primary-card transactions use SMS. Gmail transactions are accepted only for configured add-on card numbers.",
+                "Gmail sync imports configured add-on cards and Kotak 811 primary-card transactions. Matching SMS and email alerts are combined.",
                 style = MaterialTheme.typography.bodySmall,
                 color = expenseColors.text,
             )
@@ -549,8 +549,11 @@ fun SettingsScreen(
                             Text("${card.name} · xx${card.last4}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             val capNote = card.monthlyCap?.let { " · Cap ${inr0(it)}" } ?: ""
                             val rateLabel = (when {
+                                card.fuelRewardPointsPer100 > 0.0 ->
+                                    "${card.fuelRewardPointsPer100} ${card.rewardPointsLabel}/₹100 fuel"
                                 card.fuelRatePct > 0.0 -> "${card.fuelRatePct}% fuel rewards after surcharge waiver"
-                                card.rewardsArePoints -> "${card.baseRatePct}% ${card.rewardPointsLabel}"
+                                card.fuelSurchargeRatePct > 0.0 -> "Fuel surcharge waiver configured"
+                                card.rewardsArePoints -> "${card.baseRatePct} ${card.rewardPointsLabel} per ₹100"
                                 card.baseRatePct <= 0.0 -> "Fee-waiver only"
                                 else -> "${card.baseRatePct}% cashback"
                             }) + (if (card.tanishqRatePct > 0.0) " · Tanishq ${card.tanishqRatePct}%" else "")
@@ -581,13 +584,19 @@ fun SettingsScreen(
                 ),
                 CustomCardDef(
                     id = "CUSTOM_6592", name = "SBI BPCL Octane", last4 = "6592",
-                    stmtDay = 20, baseRatePct = 0.25, fuelRatePct = 6.25, fuelMonthlyCap = 625.0, dueDay = 10,
+                    stmtDay = 20, baseRatePct = 1.0, fuelRatePct = 6.25, fuelMonthlyCap = 625.0, dueDay = 10,
                     feeWaiverSpend = 200000, annualFee = 1768,
                     isRuPay = true, addonLast4s = listOf("1732"),
+                    rewardsArePoints = true, rewardPointsLabel = "SBI Reward Points",
+                    fuelRewardPointsPer100 = 25.0, fuelRewardPointValueInr = 0.25,
+                    fuelSurchargeRatePct = 1.0, fuelSurchargeWaiverPct = 100.0,
+                    fuelSurchargeWaiverCap = 100.0, fuelSurchargeWaiverMaxTransaction = 4000.0,
+                    fuelSurchargeGstPct = 18.0,
                 ),
                 CustomCardDef(
                     id = "CUSTOM_6845", name = "Kotak 811 Super Debit", last4 = "6845",
                     stmtDay = 0, baseRatePct = 5.0, monthlyCap = 500.0, perTxCap = 100.0, isDebit = true,
+                    emailSyncPrimary = true,
                 ),
             )
             presets.forEach { preset ->
@@ -857,6 +866,16 @@ private fun EditCustomCardDialog(
     var anniversary by remember(card.id) { mutableStateOf(formatDateInput(card.anniversary)) }
     var yearOffset by remember(card.id) { mutableStateOf(if (card.yearOffset > 0) card.yearOffset.toLong().toString() else "") }
     var rateVerified by remember(card.id) { mutableStateOf(card.rateVerified) }
+    var fuelPointsPer100 by remember(card.id) { mutableStateOf(card.fuelRewardPointsPer100.takeIf { it > 0.0 }?.toString().orEmpty()) }
+    var fuelPointValue by remember(card.id) { mutableStateOf(card.fuelRewardPointValueInr.toString()) }
+    var fuelRewardCap by remember(card.id) { mutableStateOf(card.fuelMonthlyCap?.toString().orEmpty()) }
+    var fuelSurchargeRate by remember(card.id) { mutableStateOf(card.fuelSurchargeRatePct.toString()) }
+    var fuelWaiverRate by remember(card.id) { mutableStateOf(card.fuelSurchargeWaiverPct.toString()) }
+    var fuelWaiverCap by remember(card.id) { mutableStateOf(card.fuelSurchargeWaiverCap?.toString().orEmpty()) }
+    var fuelWaiverMaxTransaction by remember(card.id) { mutableStateOf(card.fuelSurchargeWaiverMaxTransaction?.toString().orEmpty()) }
+    var fuelSurchargeGst by remember(card.id) { mutableStateOf(card.fuelSurchargeGstPct.toString()) }
+    val hasFuelConfiguration = card.fuelRatePct > 0.0 ||
+        card.fuelRewardPointsPer100 > 0.0 || card.fuelSurchargeRatePct > 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -919,6 +938,83 @@ private fun EditCustomCardDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (hasFuelConfiguration) {
+                    HorizontalDivider()
+                    Text("BPCL fuel rewards", style = MaterialTheme.typography.labelLarge, color = NeonSky)
+                    Text(
+                        "Reward points and surcharge-waiver eligibility are configured independently.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                    )
+                    OutlinedTextField(
+                        value = fuelPointsPer100,
+                        onValueChange = { if (it.matches(Regex("""^\d*\.?\d{0,2}$"""))) fuelPointsPer100 = it },
+                        label = { Text("Reward points per ₹100") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = fuelPointValue,
+                        onValueChange = { if (it.matches(Regex("""^\d*\.?\d{0,2}$"""))) fuelPointValue = it },
+                        label = { Text("Value per reward point ₹") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = fuelRewardCap,
+                        onValueChange = { if (it.matches(Regex("""^\d*\.?\d{0,2}$"""))) fuelRewardCap = it },
+                        label = { Text("Fuel reward value cap / statement cycle ₹") },
+                        placeholder = { Text("Blank for no cap") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Fuel surcharge waiver", style = MaterialTheme.typography.labelLarge, color = NeonMint)
+                    OutlinedTextField(
+                        value = fuelSurchargeRate,
+                        onValueChange = { if (it.matches(Regex("""^\d*\.?\d{0,2}$"""))) fuelSurchargeRate = it },
+                        label = { Text("Fuel surcharge rate %") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = fuelWaiverRate,
+                        onValueChange = { if (it.matches(Regex("""^\d*\.?\d{0,2}$"""))) fuelWaiverRate = it },
+                        label = { Text("Surcharge amount waived %") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = fuelWaiverCap,
+                        onValueChange = { if (it.matches(Regex("""^\d*\.?\d{0,2}$"""))) fuelWaiverCap = it },
+                        label = { Text("Waiver cap / statement cycle ₹") },
+                        placeholder = { Text("Blank for no cap") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = fuelWaiverMaxTransaction,
+                        onValueChange = { if (it.matches(Regex("""^\d*\.?\d{0,2}$"""))) fuelWaiverMaxTransaction = it },
+                        label = { Text("Maximum eligible POS transaction ₹") },
+                        placeholder = { Text("Blank for no limit") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = fuelSurchargeGst,
+                        onValueChange = { if (it.matches(Regex("""^\d*\.?\d{0,2}$"""))) fuelSurchargeGst = it },
+                        label = { Text("GST on surcharge %") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -943,6 +1039,17 @@ private fun EditCustomCardDialog(
                         anniversary = parsedAnniversary,
                         yearOffset = yearOffset.toDoubleOrNull() ?: 0.0,
                         rateVerified = rateVerified,
+                        fuelRatePct = if (hasFuelConfiguration) {
+                            (fuelPointsPer100.toDoubleOrNull() ?: 0.0) * (fuelPointValue.toDoubleOrNull() ?: 0.0)
+                        } else card.fuelRatePct,
+                        fuelMonthlyCap = if (hasFuelConfiguration) fuelRewardCap.toDoubleOrNull() else card.fuelMonthlyCap,
+                        fuelRewardPointsPer100 = if (hasFuelConfiguration) fuelPointsPer100.toDoubleOrNull() ?: 0.0 else card.fuelRewardPointsPer100,
+                        fuelRewardPointValueInr = if (hasFuelConfiguration) fuelPointValue.toDoubleOrNull() ?: 0.0 else card.fuelRewardPointValueInr,
+                        fuelSurchargeRatePct = if (hasFuelConfiguration) fuelSurchargeRate.toDoubleOrNull() ?: 0.0 else card.fuelSurchargeRatePct,
+                        fuelSurchargeWaiverPct = if (hasFuelConfiguration) fuelWaiverRate.toDoubleOrNull() ?: 0.0 else card.fuelSurchargeWaiverPct,
+                        fuelSurchargeWaiverCap = if (hasFuelConfiguration) fuelWaiverCap.toDoubleOrNull() else card.fuelSurchargeWaiverCap,
+                        fuelSurchargeWaiverMaxTransaction = if (hasFuelConfiguration) fuelWaiverMaxTransaction.toDoubleOrNull() else card.fuelSurchargeWaiverMaxTransaction,
+                        fuelSurchargeGstPct = if (hasFuelConfiguration) fuelSurchargeGst.toDoubleOrNull() ?: 0.0 else card.fuelSurchargeGstPct,
                     )
                 )
             }) { Text("Save") }

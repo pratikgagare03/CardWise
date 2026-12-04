@@ -63,6 +63,63 @@ class DedupeTest {
         assertEquals(DedupeAction.MERGE, decide(listOf(first), samePurchase).action)
     }
 
+    @Test fun `Kotak email and SMS merge at the same time but repeated charges stay reviewable`() {
+        val firstSms = tx(
+            id = "kotak-sms", card = "CUSTOM_KOTAK", amount = 1500.0,
+            merchant = "TEST STORE", holder = "primary", source = "sms",
+        ).copy(time = "10:15:30")
+        val matchingEmail = tx(
+            card = "CUSTOM_KOTAK", amount = 1500.0,
+            merchant = "TEST STORE", holder = "primary", source = "email",
+            messageId = "kotak-email-1",
+        ).copy(time = "10:15:30")
+        val secondEmail = matchingEmail.copy(messageId = "kotak-email-2", time = "10:20:45")
+
+        assertEquals(DedupeAction.MERGE, decide(listOf(firstSms), matchingEmail).action)
+        assertEquals(DedupeAction.INSERT, decide(listOf(firstSms), secondEmail).action)
+
+        val transactions = listOf(
+            Transaction(
+                id = "first", cardKey = "CUSTOM_KOTAK", amount = 1500.0, date = date,
+                time = "10:15:30", merchant = "TEST STORE",
+                category = Category.OTHER, channel = Channel.NORMAL, guessed = false, sources = "email",
+            ),
+            Transaction(
+                id = "second", cardKey = "CUSTOM_KOTAK", amount = 1500.0, date = date,
+                time = "10:20:45", merchant = "TEST STORE",
+                category = Category.OTHER, channel = Channel.NORMAL, guessed = false, sources = "email",
+            ),
+        )
+        assertTrue(detectSuspectDuplicates(transactions).containsKey("second"))
+    }
+
+    @Test fun `Kotak primary email transactions participate in summaries and balance review`() {
+        val kotakEmail = Transaction(
+            id = "kotak-email", cardKey = "CUSTOM_KOTAK", amount = 100.0, date = date,
+            time = "12:00:00", merchant = "TEST STORE",
+            category = Category.OTHER, channel = Channel.NORMAL, guessed = false,
+            sources = "email", holder = "email-primary",
+        )
+        val otherPrimaryEmail = kotakEmail.copy(cardKey = "CUSTOM_OTHER", holder = "primary")
+        assertFalse(kotakEmail.isEmailOnlyPrimary())
+        assertTrue(otherPrimaryEmail.isEmailOnlyPrimary())
+        val kotakDef = CustomCardDef(
+            id = "CUSTOM_KOTAK", name = "Kotak 811", last4 = "5678",
+            stmtDay = 0, baseRatePct = 5.0, monthlyCap = 500.0, isDebit = true,
+        )
+        assertEquals(5.0, summarizeCustom(kotakDef, listOf(kotakEmail), date).cashback, 0.01)
+
+        val start = tx(
+            id = "start", card = "CUSTOM_KOTAK", amount = 0.0, merchant = "Opening",
+            avl = 5000.0, holder = "email-primary", source = "email", arrivedAt = "2026-11-30T12:00:00Z",
+        )
+        val spend = tx(
+            id = "spend", card = "CUSTOM_KOTAK", amount = 100.0, merchant = "TEST STORE",
+            avl = 4800.0, holder = "email-primary", source = "email", arrivedAt = "2026-11-30T12:05:00Z",
+        )
+        assertEquals("missing spend", findGaps(listOf(start, spend)).single().kind)
+    }
+
     @Test fun `merge replaces malformed legacy time with valid SMS time`() {
         val legacy = tx(id = "legacy", source = "sms").copy(time = "25:19:29")
         val incoming = tx(source = "sms", messageId = "sms-replay").copy(time = "19:29:30")

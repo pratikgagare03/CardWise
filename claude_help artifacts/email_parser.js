@@ -1,5 +1,5 @@
   // email_parser.js
-  // Reads one card alert (SMS text or email text) from HSBC, Axis or SBI Card, matches the same
+  // Reads one card alert (SMS text or email text) from HSBC, Axis, SBI Card or Kotak, matches the same
   // event across SMS, email and manual entries, and finds spends that no alert reported.
   // Plain JavaScript, no dependencies. Runs in Node, in Google Apps Script (as Parser.gs),
   // and ports directly to Kotlin.
@@ -41,7 +41,7 @@
     return s;
   }
 
-  const AVL_RE = /(?:Avl|Available)\s+limit\s*:?\s*INR\s*([\d,]+(?:\.\d+)?)/i;
+  const AVL_RE = /(?:(?:Avl|Available)\s+limit|Available\s+balance(?:\s+is)?)\s*:?\s*(?:INR|Rs\.?)\s*([\d,]+(?:\.\d+)?)/i;
   const OUTSTANDING_RE = /(?:Amount\s+)?due\s*:?\s*INR\s*([\d,]+(?:\.\d+)?)/i;
 
   // source: 'sms' or 'email'. Handles one alert at a time.
@@ -53,7 +53,7 @@
 
     function done(bank, last4, amount, merchant, date, time, outstanding) {
       if (!(amount > 0)) return { ok: false, error: 'Could not read the amount.' };
-      const info = CARD_MAP[last4];
+      const info = CARD_MAP[last4] || (bank === 'kotak' ? { account: 'kotak', holder: 'primary' } : null);
       return {
         ok: true,
         tx: {
@@ -84,6 +84,10 @@
     // SBI Card email: "Rs.904.33 spent on your SBI Credit Card ending 1732 at MERCHANT on 29/11/26."
     m = flat.match(/(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)\s+spent\s+on\s+your\s+SBI\s+Credit\s+Card\s+ending\s+(\d{4})\s+at\s+(.+?)\s+on\s+(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})/i);
     if (m) return done('sbi', m[2], toNum(m[1]), m[3], isoDate(m[4], m[5], m[6]), '', null);
+
+    // Kotak debit email: "Your transaction of Rs.AMOUNT on MERCHANT using Kotak Bank Debit Card XX1234 on DD/MM/YYYY HH:MM:SS ... has been processed."
+    m = flat.match(/Your\s+transaction\s+of\s+(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)\s+on\s+(.+?)\s+using\s+Kotak\s+Bank\s+Debit\s+Card\s+(?:XX|xx|\*+)?(\d{4})\s+on\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}:\d{2}:\d{2})(?=[\s\S]*?\bhas\s+been\s+processed\b)/i);
+    if (m) return done('kotak', m[3], toNum(m[1]), m[2], isoDate(m[4], m[5], m[6]), m[7], null);
 
     // Axis SMS (Airtel Axis and Supermoney): "Spent INR 488.82 using Axis Bank Credit Card no. XX1738 on 22-11-26 22:58:41 IST at MERCHANT."
     const am = flat.match(/Spent\s+INR\s*([\d,]+(?:\.\d+)?)/i);

@@ -23,6 +23,7 @@ class AuthRepository @Inject constructor(
     private val authManager: GoogleAuthManager,
     private val configStore: ConfigStore,
     private val api: AuthApiClient,
+    private val sessionStore: EmailSyncSessionStore,
 ) {
     private val preferences = appContext.getSharedPreferences("google_auth_state", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow<AuthState>(
@@ -30,18 +31,18 @@ class AuthRepository @Inject constructor(
     )
     val state: StateFlow<AuthState> = _state.asStateFlow()
 
-    suspend fun signIn(context: Context, endpoint: String): String {
+    suspend fun signIn(context: Context, endpoint: String) {
         _state.value = AuthState.SigningIn
         try {
             require(endpoint.startsWith("https://")) { "Enter the HTTPS Apps Script web app URL first." }
             configStore.updateConfig { it.copy(emailSyncUrl = endpoint.trim()) }
             val token = authManager.signIn(context).idToken
-            val verifiedEmail = withContext(Dispatchers.IO) {
-                api.validate(endpoint.trim(), token)
+            val session = withContext(Dispatchers.IO) {
+                api.createSession(endpoint.trim(), token)
             }
-            preferences.edit().putString(KEY_EMAIL, verifiedEmail).apply()
-            _state.value = AuthState.SignedIn(verifiedEmail)
-            return token
+            sessionStore.save(endpoint.trim(), session.sessionToken)
+            preferences.edit().putString(KEY_EMAIL, session.email).apply()
+            _state.value = AuthState.SignedIn(session.email)
         } catch (e: Exception) {
             if (e is GetCredentialException) {
                 val safeReason = e.message.orEmpty()
@@ -63,14 +64,41 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    suspend fun freshIdToken(context: Context = appContext): String = authManager.freshIdToken(context)
+    suspend fun ensureSyncSession(context: Context, endpoint: String) {
+        val configuredEndpoint = endpoint.trim()
+        require(configuredEndpoint.startsWith("https://")) { "Enter the HTTPS Apps Script web app URL first." }
+        sessionStore.read()
+            ?.takeIf { it.endpoint == configuredEndpoint }
+            ?.let { return }
+
+        val idToken = authManager.signIn(context).idToken
+        val session = withContext(Dispatchers.IO) {
+            api.createSession(configuredEndpoint, idToken)
+        }
+        sessionStore.save(configuredEndpoint, session.sessionToken)
+        preferences.edit().putString(KEY_EMAIL, session.email).apply()
+        _state.value = AuthState.SignedIn(session.email)
+    }
+
+    fun sessionTokenFor(endpoint: String): String? =
+        sessionStore.read()?.takeIf { it.endpoint == endpoint }?.token
 
     suspend fun signOut(context: Context) {
+        val session = runCatching { sessionStore.read() }.getOrNull()
+        if (session != null) {
+            runCatching {
+                withContext(Dispatchers.IO) { api.revokeSession(session.endpoint, session.token) }
+            }.onFailure { error ->
+                Log.w(TAG, "Remote Gmail session revocation failed (${error.javaClass.simpleName})")
+            }
+        }
         runCatching { authManager.clearCredentialState(context) }
+        sessionStore.clear()
         clearLocalSession()
     }
 
     suspend fun invalidateSession() {
+        sessionStore.clear()
         clearLocalSession()
     }
 

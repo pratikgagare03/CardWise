@@ -28,7 +28,8 @@ relevant implementation and tests before making changes.
 - The Pending screen supports reviewing uncertain categories, possible
   duplicates, and refund/reversal/decline alerts.
 - Transactions can arrive through live SMS, inbox backfill, the optional
-  authenticated Gmail feed for mapped add-on cards only, or manual entry.
+  authenticated Gmail feed for mapped add-on cards and Kotak 811 primary
+  transactions, or manual entry.
 - Settings cover salary and due-day preferences, tracked/custom cards, annual
   fee and waiver details, Gmail sync, and encrypted Google Drive backup/restore.
 - The Android home-screen widget shows the cashback total, card cap context,
@@ -67,15 +68,20 @@ reward, cycle, and summary calculations in the Android-independent engine.
   persistence, notifications, and widget refreshes.
 - Category corrections are remembered by normalized merchant key in
   `ConfigStore`.
-- `EmailSyncWorker` gets a fresh Google ID token and calls the HTTPS Apps Script
-  endpoint through `AuthApiClient`. Imported message IDs and transaction
-  duplicate checks make retries idempotent. Primary-card purchases use SMS only;
-  Gmail may import only card numbers explicitly mapped as add-ons.
-- Primary-card SMS is authoritative; primary-card email alerts are ignored.
-  Gmail may import only mapped add-on card numbers, where matching SMS/email
-  alerts are merged or reviewed together. Email-only primary-card rows from
-  earlier syncs stay in storage but are excluded from reward, review, and
-  comparison calculations.
+- `AuthRepository` exchanges a foreground-verified Google ID token for a
+  per-device Apps Script session. The session token is encrypted with Android
+  Keystore; Apps Script stores only its hash, supports revocation, and renews
+  its 90-day idle expiry on feed requests. `EmailSyncWorker` uses this session
+  for background sync without interactive credential UI. Imported message IDs
+  and transaction duplicate checks make retries idempotent. Gmail may import
+  mapped add-on cards and the configured Kotak 811 primary card, whose email
+  alerts fill in purchases that may not arrive by SMS.
+- Matching SMS/email events should merge when their amount, date, merchant, and
+  available time/balance identify the same purchase. Same-amount events with
+  different valid times stay separate and use the existing possible-duplicate
+  notification for confirmation. Email-only primary-card rows from earlier
+  syncs remain excluded from reward, review, and comparison calculations,
+  except for the explicitly Gmail-enabled Kotak 811 card.
 - Bill due/payment events update `card_bills`; backfill replays them oldest to
   newest so payments apply to the bill that existed at that time.
 
@@ -94,6 +100,10 @@ reward, cycle, and summary calculations in the Android-independent engine.
   non-EMI spends, 1% on other non-UPI spends, and up to 1% on eligible UPI
   spends (capped at 500 NeuCoins/month); the current custom model does not
   recognize all partner brands or distinguish the UPI rates.
+- The SBI BPCL Octane preset tracks BPCL fuel reward points separately from
+  their rupee value and from the surcharge waiver. The POS waiver is capped per
+  statement cycle and per transaction; RuPay UPI does not qualify, and GST on
+  the surcharge remains payable.
 - Airtel Axis terms describe 1% base cashback on eligible spends and round
   cashback down per transaction; they do not state a blanket ₹100 minimum.
   Thus a sub-₹100 base transaction can earn ₹0 because of rounding, not because

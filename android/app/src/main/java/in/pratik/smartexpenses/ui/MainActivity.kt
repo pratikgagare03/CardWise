@@ -157,8 +157,9 @@ class MainActivity : ComponentActivity() {
                         onSignIn = { endpoint ->
                             lifecycleScope.launch {
                                 try {
-                                    val idToken = authRepository.signIn(this@MainActivity, endpoint)
-                                    EmailSyncWorker.syncNow(this@MainActivity, idToken)
+                                    authRepository.signIn(this@MainActivity, endpoint)
+                                    EmailSyncWorker.enqueue(this@MainActivity)
+                                    EmailSyncWorker.syncNow(this@MainActivity)
                                 } catch (_: Exception) {
                                     // AuthRepository exposes a user-safe message through AuthState.Error.
                                 }
@@ -212,8 +213,9 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun startEmailSyncFromActivity() {
         try {
-            val idToken = authRepository.freshIdToken(this)
-            EmailSyncWorker.syncNow(this, idToken)
+            val endpoint = authRepository.syncEndpoint()
+            authRepository.ensureSyncSession(this, endpoint)
+            EmailSyncWorker.syncNow(this)
         } catch (error: Exception) {
             val message = error.message?.takeIf { it.isNotBlank() }
                 ?: "Google could not refresh sign-in. Tap Sync now and approve the account prompt."
@@ -329,6 +331,7 @@ fun SmartExpensesApp(
                         onResetCycle   = vm::resetToCurrentCycle,
                         onMarkBillPaid = vm::markBillPaid,
                         onRecategorize = vm::recategorize,
+                        onDeleteTransaction = vm::delete,
                     )
                     Dest.COMPARE -> CompareScreen(
                         state          = compareState,
@@ -387,8 +390,8 @@ fun SmartExpensesApp(
             initialCardKey = initialKey,
             config         = homeState.config,
             onDismiss      = { addTxCardKey = null },
-            onSave         = { cardKey, merchant, amount, date, category, channel ->
-                vm.addManualTransaction(cardKey, merchant, amount, date, category, channel)
+            onSave         = { cardKey, merchant, amount, date, category, channel, fuelPaymentMode ->
+                vm.addManualTransaction(cardKey, merchant, amount, date, category, channel, fuelPaymentMode)
                 addTxCardKey = null
             },
         )
@@ -411,6 +414,7 @@ fun HomeScreen(
     onResetCycle: () -> Unit,
     onMarkBillPaid: (String) -> Unit,
     onRecategorize: (Transaction, Category) -> Unit,
+    onDeleteTransaction: (String) -> Unit,
 ) {
     var detailCardKey by remember { mutableStateOf<String?>(null) }
     if (state.isLoading) {
@@ -569,6 +573,7 @@ fun HomeScreen(
             isPoints = isPoints,
             pointsLabel = pointsLabel,
             onRecategorize = onRecategorize,
+            onDelete = { tx -> onDeleteTransaction(tx.id) },
             onDismiss = { detailCardKey = null },
         )
     }
@@ -620,11 +625,13 @@ private fun CardTransactionsDialog(
     isPoints: Boolean,
     pointsLabel: String,
     onRecategorize: (Transaction, Category) -> Unit,
+    onDelete: (Transaction) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var recategorizingTxId by remember { mutableStateOf<String?>(null) }
+    var deleteConfirmTx by remember { mutableStateOf<Transaction?>(null) }
     val byCategory = transactions.groupBy { it.category }.toList().sortedByDescending { (_, rows) -> rows.sumOf { it.amount } }
-    AlertDialog(
+    if (deleteConfirmTx == null) AlertDialog(
         onDismissRequest = onDismiss,
         title = { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(cardName)
@@ -661,29 +668,39 @@ private fun CardTransactionsDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextMuted,
                             )
-                            Box {
-                                TextButton(
-                                    onClick = { recategorizingTxId = tx.id },
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                ) {
-                                    Text("Change category", style = MaterialTheme.typography.labelSmall)
-                                }
-                                DropdownMenu(
-                                    expanded = recategorizingTxId == tx.id,
-                                    onDismissRequest = { recategorizingTxId = null },
-                                ) {
-                                    Category.editable.forEach { category ->
-                                        DropdownMenuItem(
-                                            text = { Text(category.label) },
-                                            onClick = {
-                                                recategorizingTxId = null
-                                                if (category != tx.category) onRecategorize(tx, category)
-                                            },
-                                            leadingIcon = if (category == tx.category) ({
-                                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            }) else null,
-                                        )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box {
+                                    TextButton(
+                                        onClick = { recategorizingTxId = tx.id },
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                    ) {
+                                        Text("Change category", style = MaterialTheme.typography.labelSmall)
                                     }
+                                    DropdownMenu(
+                                        expanded = recategorizingTxId == tx.id,
+                                        onDismissRequest = { recategorizingTxId = null },
+                                    ) {
+                                        Category.editable.forEach { category ->
+                                            DropdownMenuItem(
+                                                text = { Text(category.label) },
+                                                onClick = {
+                                                    recategorizingTxId = null
+                                                    if (category != tx.category) onRecategorize(tx, category)
+                                                },
+                                                leadingIcon = if (category == tx.category) ({
+                                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                }) else null,
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(onClick = { deleteConfirmTx = tx }) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Delete transaction",
+                                        tint = NeonRed,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                             }
                         }
@@ -698,6 +715,30 @@ private fun CardTransactionsDialog(
         titleContentColor = Color.White,
         textContentColor = Color.White,
     )
+    else {
+        val tx = deleteConfirmTx!!
+        AlertDialog(
+            onDismissRequest = { deleteConfirmTx = null },
+            title = { Text("Delete transaction?") },
+            text = {
+                Text("${tx.merchant.ifBlank { "Transaction" }} · ${inr(tx.amount)} will be removed from this card and its totals.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete(tx)
+                    deleteConfirmTx = null
+                }) {
+                    Text("Delete", color = NeonRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmTx = null }) { Text("Cancel") }
+            },
+            containerColor = Color(0xFF101827),
+            titleContentColor = Color.White,
+            textContentColor = Color.White,
+        )
+    }
 }
 
 // ── Salary Cash-Flow Card ─────────────────────────────────────────────────────

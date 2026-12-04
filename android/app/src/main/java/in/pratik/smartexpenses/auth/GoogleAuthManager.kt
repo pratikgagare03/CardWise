@@ -35,9 +35,6 @@ class GoogleAuthManager @Inject constructor() {
         return parseGoogleCredential(response.credential)
     }
 
-    suspend fun freshIdToken(context: Context): String =
-        getGoogleCredential(context, authorizedOnly = true).idToken
-
     suspend fun clearCredentialState(context: Context) {
         CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
     }

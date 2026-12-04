@@ -42,6 +42,7 @@ data class IncomingAlert(
     val category: Category,
     val channel: Channel,
     val guessed: Boolean,
+    val fuelPaymentMode: FuelPaymentMode = FuelPaymentMode.UNKNOWN,
 )
 
 /** Pure representation used to compare SMS, Gmail, and manually entered spends. */
@@ -104,8 +105,6 @@ fun matchKind(stored: DedupeTransaction, incoming: DedupeTransaction): MatchKind
     if (stored.avl != null && incoming.avl != null) {
         return if (kotlin.math.abs(stored.avl - incoming.avl) < 0.005) MatchKind.SAME else MatchKind.DIFFERENT
     }
-    val sharedTimeBearingSource = sourceKinds(stored).intersect(sourceKinds(incoming))
-        .any { it == "sms" || it == "manual" }
     val sharedSmsSource = "sms" in sourceKinds(stored).intersect(sourceKinds(incoming))
     val a = normalizedMerchant(stored.merchant)
     val b = normalizedMerchant(incoming.merchant)
@@ -117,7 +116,7 @@ fun matchKind(stored: DedupeTransaction, incoming: DedupeTransaction): MatchKind
             isLegacyDatePrefixedClock(incoming.time, incoming.date, stored.time))
     ) return MatchKind.SAME
     if (isValidClockTime(stored.time) && isValidClockTime(incoming.time) &&
-        stored.time != incoming.time && sharedTimeBearingSource
+        stored.time != incoming.time
     ) return MatchKind.DIFFERENT
     if (genericMerchant(stored.merchant) || genericMerchant(incoming.merchant) || merchantAgrees) return MatchKind.SAME
     val manual = stored.source.equals("manual", true) || incoming.source.equals("manual", true) ||
@@ -181,7 +180,8 @@ fun findGaps(events: List<DedupeTransaction>): List<SpendGap> {
     events.filter {
         val origins = (it.sources + it.source).map { source -> source.lowercase() }.toSet()
         val emailOnlyPrimary = "email" in origins && "sms" !in origins && "manual" !in origins &&
-            !it.holder.equals("add-on", ignoreCase = true)
+            !it.holder.equals("add-on", ignoreCase = true) &&
+            !it.holder.equals("email-primary", ignoreCase = true)
         it.date >= COMPARE_HISTORY_START && !emailOnlyPrimary && it.avl != null && it.arrivedAt != null
     }
         .groupBy { it.account }

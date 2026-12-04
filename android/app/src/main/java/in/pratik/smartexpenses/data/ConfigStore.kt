@@ -215,6 +215,14 @@ class ConfigStore @Inject constructor(@ApplicationContext private val ctx: Conte
                 c.rewardsArePoints.toString(),
                 c.rewardPointsLabel,
                 c.rateVerified.toString(),
+                c.fuelRewardPointsPer100.toString(),
+                c.fuelRewardPointValueInr.toString(),
+                c.fuelSurchargeRatePct.toString(),
+                c.fuelSurchargeWaiverPct.toString(),
+                c.fuelSurchargeWaiverCap?.toString() ?: "",
+                c.fuelSurchargeWaiverMaxTransaction?.toString() ?: "",
+                c.fuelSurchargeGstPct.toString(),
+                c.emailSyncPrimary.toString(),
             ).joinToString("~")
         }
 
@@ -224,6 +232,8 @@ class ConfigStore @Inject constructor(@ApplicationContext private val ctx: Conte
             val f = line.split("~")
             if (f.size < 10) return@mapNotNull null
             runCatching {
+                val isSbiBpcl = f[0] == "CUSTOM_6592"
+                val hasFuelPointConfig = !f.getOrNull(21).isNullOrBlank()
                 CustomCardDef(
                     id             = f[0],
                     name           = if (f[0] == "CUSTOM_4250" && f[1].equals("HDFC Tata Neu", ignoreCase = true)) "HDFC Tata Neu Plus" else f[1],
@@ -231,7 +241,7 @@ class ConfigStore @Inject constructor(@ApplicationContext private val ctx: Conte
                     stmtDay        = f[3].toIntOrNull() ?: 15,
                     baseRatePct    = f[4].toDoubleOrNull()?.let {
                         when {
-                            f[0] == "CUSTOM_6592" && f.getOrNull(15).isNullOrBlank() -> 0.25
+                            isSbiBpcl && !hasFuelPointConfig -> (f.getOrNull(4)?.toDoubleOrNull() ?: 0.25) * 4.0
                             f[0] == "CUSTOM_4250" && f[1].contains("TATA NEU", ignoreCase = true) && it == 0.0 -> 1.0
                             else -> it
                         }
@@ -250,6 +260,21 @@ class ConfigStore @Inject constructor(@ApplicationContext private val ctx: Conte
                         ?: if (f[0] == "CUSTOM_6592") 6.25 else 0.0,
                     fuelMonthlyCap = f.getOrNull(16)?.toDoubleOrNull()
                         ?: if (f[0] == "CUSTOM_6592") 625.0 else null,
+                    fuelRewardPointsPer100 = f.getOrNull(21)?.toDoubleOrNull()
+                        ?: if (isSbiBpcl) 25.0 else 0.0,
+                    fuelRewardPointValueInr = f.getOrNull(22)?.toDoubleOrNull()
+                        ?: if (isSbiBpcl) 0.25 else 0.0,
+                    fuelSurchargeRatePct = f.getOrNull(23)?.toDoubleOrNull()
+                        ?: if (isSbiBpcl) 1.0 else 0.0,
+                    fuelSurchargeWaiverPct = f.getOrNull(24)?.toDoubleOrNull()
+                        ?: if (isSbiBpcl) 100.0 else 0.0,
+                    fuelSurchargeWaiverCap = f.getOrNull(25)?.toDoubleOrNull()
+                        ?: if (isSbiBpcl) 100.0 else null,
+                    fuelSurchargeWaiverMaxTransaction = f.getOrNull(26)?.toDoubleOrNull()
+                        ?: if (isSbiBpcl) 4000.0 else null,
+                    fuelSurchargeGstPct = f.getOrNull(27)?.toDoubleOrNull() ?: 18.0,
+                    emailSyncPrimary = f.getOrNull(28)?.toBooleanStrictOrNull()
+                        ?: f[1].contains("Kotak 811", ignoreCase = true),
                     tanishqRatePct = when {
                         f[0] == "CUSTOM_4250" && f[1].contains("TATA NEU", ignoreCase = true) && !f[1].contains("INFINITY", ignoreCase = true) -> 2.0
                         f[1].contains("PLUS", ignoreCase = true) -> 2.0
@@ -257,14 +282,18 @@ class ConfigStore @Inject constructor(@ApplicationContext private val ctx: Conte
                         f.getOrNull(17)?.toDoubleOrNull() != null -> f[17].toDouble()
                         else -> 0.0
                     },
-                    rewardsArePoints = f.getOrNull(18)?.toBooleanStrictOrNull()
-                        ?: f[1].contains("TATA NEU", ignoreCase = true),
-                    rewardPointsLabel = f.getOrNull(19)?.takeIf { it.isNotBlank() }
-                        ?: when {
+                    rewardsArePoints = if (isSbiBpcl && !hasFuelPointConfig) true else {
+                        f.getOrNull(18)?.toBooleanStrictOrNull()
+                            ?: (isSbiBpcl || f[1].contains("TATA NEU", ignoreCase = true))
+                    },
+                    rewardPointsLabel = if (isSbiBpcl && !hasFuelPointConfig) "SBI Reward Points" else {
+                        f.getOrNull(19)?.takeIf { it.isNotBlank() } ?: when {
                             f[1].contains("TATA NEU", ignoreCase = true) -> "NeuCoins"
                             f[1].contains("PRIVILEGE", ignoreCase = true) -> "EDGE Reward points"
+                            isSbiBpcl -> "SBI Reward Points"
                             else -> "Reward points"
-                        },
+                        }
+                    },
                     rateVerified = f.getOrNull(20)?.toBooleanStrictOrNull() ?: false,
                 )
             }.getOrNull()

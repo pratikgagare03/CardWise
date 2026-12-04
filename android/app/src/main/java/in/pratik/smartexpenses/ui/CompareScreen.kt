@@ -24,6 +24,8 @@ private val COMPARE_TYPES = listOf(
     PayType.AIRTEL_BILL to "Airtel bill",
     PayType.UTILITY to "Utility",
     PayType.OTHER to "Other",
+    PayType.FUEL to "Fuel POS",
+    PayType.FUEL_UPI to "Fuel UPI",
 )
 
 @Composable
@@ -108,7 +110,7 @@ fun CompareScreen(
                 TextButton(onClick = { expanded = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Show fewer cards") }
             }
         }
-        Text("Values are estimates. Axis Bank rounds down per transaction.", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+        Text("Values are estimates. SBI BPCL fuel points, surcharge waiver, and GST are shown separately.", style = MaterialTheme.typography.labelSmall, color = colors.muted)
     }
 }
 
@@ -129,6 +131,15 @@ private fun CompareRow(
                 if (isBest) StatusBadge("USE THIS", colors.good, colors.onGood)
                 if (showUnverified) StatusBadge("UNVERIFIED RATE", colors.warn, colors.onWarn)
                 Text(result.note.replace("1% base + ₹", "1% plus ₹").replace(" unlocked on Airtel bills", " of extra Airtel bill cashback"), style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                result.benefitComponents.forEach { component ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(component.label, style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                        val amountText = component.rewardPointsLabel?.let {
+                            "${formatRewardPoints(component.amount)} $it"
+                        } ?: "${if (component.isDeduction) "−" else ""}${inr(component.amount)}"
+                        Text(amountText, style = MaterialTheme.typography.labelSmall, color = colors.text)
+                    }
+                }
                 if (isBest && capRoom != null) {
                     val used = minOf(result.value, capRoom.first.coerceAtLeast(0.0))
                     Text("Uses ${inr(used)} of your ${inr(capRoom.first)} cap room, leaving ${inr((capRoom.first - used).coerceAtLeast(0.0))}.", style = MaterialTheme.typography.bodySmall, color = colors.text)

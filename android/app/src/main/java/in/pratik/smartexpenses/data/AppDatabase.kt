@@ -10,7 +10,7 @@ import androidx.room.TypeConverters
 
 @Database(
     entities = [TransactionEntity::class, AlertEntity::class, CardBillEntity::class, EmailImportEntity::class, UnassignedAlertEntity::class, DismissedGapEntity::class],
-    version  = 6,
+    version  = 7,
     exportSchema = false,
 )
 @TypeConverters(Converters::class)

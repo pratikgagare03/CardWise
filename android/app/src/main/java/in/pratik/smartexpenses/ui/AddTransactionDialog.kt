@@ -36,6 +36,7 @@ fun AddTransactionDialog(
         date: LocalDate,
         category: Category,
         channel: Channel,
+        fuelPaymentMode: FuelPaymentMode,
     ) -> Unit,
 ) {
     val cardOptions = remember(config.customCards) {
@@ -59,13 +60,18 @@ fun AddTransactionDialog(
     var selectedCat by remember { mutableStateOf(Category.OTHER) }
     var userPickedCategory by remember { mutableStateOf(false) }
     var selectedChannel by remember { mutableStateOf(defaultChannel(selectedCardKey, selectedCat)) }
+    var fuelPaymentMode by remember { mutableStateOf(FuelPaymentMode.UNKNOWN) }
 
     var cardExpanded by remember { mutableStateOf(false) }
     var catExpanded by remember { mutableStateOf(false) }
     var chanExpanded by remember { mutableStateOf(false) }
+    var fuelModeExpanded by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val selectedCardLabel = cardOptions.firstOrNull { it.key == selectedCardKey }?.label ?: selectedCardKey
+    val fuelWaiverConfigured = config.customCards.any {
+        it.id == selectedCardKey && it.fuelSurchargeRatePct > 0.0 && it.fuelSurchargeWaiverPct > 0.0
+    }
     val parsedAmount = amountText.trim().toDoubleOrNull()
     val canSave = parsedAmount != null && parsedAmount > 0.0
 
@@ -106,6 +112,7 @@ fun AddTransactionDialog(
                                     onClick = {
                                         selectedCardKey = opt.key
                                         selectedChannel = defaultChannel(opt.key, selectedCat)
+                                        fuelPaymentMode = FuelPaymentMode.UNKNOWN
                                         cardExpanded = false
                                     },
                                     leadingIcon = if (opt.key == selectedCardKey) ({
@@ -141,6 +148,7 @@ fun AddTransactionDialog(
                             if (guessed != Category.UNSORTED) {
                                 selectedCat = guessed
                                 selectedChannel = defaultChannel(selectedCardKey, guessed)
+                                if (guessed != Category.FUEL) fuelPaymentMode = FuelPaymentMode.UNKNOWN
                             }
                         }
                     },
@@ -201,12 +209,57 @@ fun AddTransactionDialog(
                                         selectedCat = cat
                                         userPickedCategory = true
                                         selectedChannel = defaultChannel(selectedCardKey, cat)
+                                        if (cat != Category.FUEL) fuelPaymentMode = FuelPaymentMode.UNKNOWN
                                         catExpanded = false
                                     },
                                     leadingIcon = if (cat == selectedCat) ({
                                         Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
                                     }) else null,
                                 )
+                            }
+                        }
+                    }
+                }
+
+                if (fuelWaiverConfigured && selectedCat == Category.FUEL) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Fuel payment route", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                        Text(
+                            "Only BPCL POS transactions qualify for the surcharge waiver; UPI and unknown routes do not.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                        )
+                        Box {
+                            OutlinedButton(
+                                onClick = { fuelModeExpanded = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    when (fuelPaymentMode) {
+                                        FuelPaymentMode.BPCL_POS -> "BPCL POS"
+                                        FuelPaymentMode.RUPAY_UPI -> "RuPay UPI"
+                                        FuelPaymentMode.UNKNOWN -> "Unknown (no waiver)"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text("▾", style = MaterialTheme.typography.bodySmall)
+                            }
+                            DropdownMenu(expanded = fuelModeExpanded, onDismissRequest = { fuelModeExpanded = false }) {
+                                listOf(
+                                    FuelPaymentMode.UNKNOWN to "Unknown (no waiver)",
+                                    FuelPaymentMode.BPCL_POS to "BPCL POS",
+                                    FuelPaymentMode.RUPAY_UPI to "RuPay UPI",
+                                ).forEach { (mode, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(label, style = MaterialTheme.typography.bodySmall) },
+                                        onClick = { fuelPaymentMode = mode; fuelModeExpanded = false },
+                                        leadingIcon = if (mode == fuelPaymentMode) ({
+                                            Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
+                                        }) else null,
+                                    )
+                                }
                             }
                         }
                     }
@@ -246,7 +299,7 @@ fun AddTransactionDialog(
                 enabled = canSave,
                 onClick = {
                     parsedAmount?.let { amt ->
-                        onSave(selectedCardKey, merchant, amt, selectedDate, selectedCat, selectedChannel)
+                        onSave(selectedCardKey, merchant, amt, selectedDate, selectedCat, selectedChannel, fuelPaymentMode)
                     }
                 },
             ) {
